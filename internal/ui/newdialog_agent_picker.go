@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/asheshgoplani/agent-deck/internal/session"
@@ -45,7 +46,16 @@ func (d *NewDialog) enableAgentPicker(cfg *session.UserConfig) {
 	}
 	d.SetClaudeHooksUndecided(false)
 	if d.agentPickerActive() {
-		d.selectAgentChoice(d.agentChoiceCursor)
+		selected := d.agentChoices[d.agentChoiceCursor]
+		codex := slices.IndexFunc(d.agentChoices, func(choice newSessionAgentChoice) bool {
+			return d.presetCommands[choice.preset] == "codex"
+		})
+		if codex > 0 {
+			choice := d.agentChoices[codex]
+			copy(d.agentChoices[1:codex+1], d.agentChoices[:codex])
+			d.agentChoices[0] = choice
+		}
+		d.selectAgentChoice(slices.Index(d.agentChoices, selected))
 	}
 }
 
