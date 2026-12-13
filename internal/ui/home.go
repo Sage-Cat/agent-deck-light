@@ -148,7 +148,7 @@ const (
 const leftGutterWidth = 2
 
 // minSessionTitleWidth is the floor the session title cell keeps in narrow
-// list columns. The account badge (" [account:...]") is the first thing
+// list columns. The account badge is the first thing
 // shortened, then dropped, when the row runs out of room — never the title,
 // which is the one piece of the row a user can't do without (#2201).
 const minSessionTitleWidth = 12
@@ -4408,6 +4408,9 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h.advanceOnboardingHint(hintStepBack)
 			h.clearBackHintInStatus()
 		}
+		if msg.attachErr != nil {
+			h.setError(msg.attachErr)
+		}
 		if !msg.detachedAt.IsZero() {
 			h.pendingFrameOp, h.pendingFrameStart = "tui.detach", msg.detachedAt
 		}
@@ -7580,7 +7583,7 @@ func (h *Home) attachSelectedLegacy() tea.Cmd {
 		}, func(err error) tea.Msg {
 			h.isAttaching.Store(false)
 			parentInst.MarkAccessed()
-			return statusUpdateMsg{}
+			return statusUpdateMsg{attachErr: err}
 		})
 	case session.ItemTypeRemoteSession:
 		if item.RemoteSession != nil && !h.showRemoteQueueNotice(item.RemoteName, item.RemoteSession) {
@@ -8145,6 +8148,7 @@ func (h *Home) attachSession(inst *session.Instance) tea.Cmd {
 	h.isAttaching.Store(true) // Prevent View() output only during actual attach transition
 	res := &attachResult{}
 	opts := h.attachOptions(tmuxSess)
+	opts.ReportFailure = true
 	if !attachStart.IsZero() {
 		opts.TimingStart, opts.DetachedAt = attachStart, &detachedAt
 	}
@@ -8253,7 +8257,9 @@ func (h *Home) attachSession(inst *session.Instance) tea.Cmd {
 			}
 		}
 
-		return statusUpdateMsg{attachedSessionID: inst.ID, attachedWorkDir: currentWorkDir, detachedAt: detachedAt}
+		return statusUpdateMsg{
+			attachedSessionID: inst.ID, attachedWorkDir: currentWorkDir, detachedAt: detachedAt, attachErr: err,
+		}
 	})
 }
 

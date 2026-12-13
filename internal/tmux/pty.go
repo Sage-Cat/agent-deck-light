@@ -16,8 +16,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/asheshgoplani/agent-deck/internal/childenv"
 	"github.com/asheshgoplani/agent-deck/internal/optiming"
 	"github.com/asheshgoplani/agent-deck/internal/termreply"
+	"github.com/asheshgoplani/agent-deck/internal/tmuxutf8"
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -187,6 +189,9 @@ type AttachOptions struct {
 	// (the TUI's image-paste hint over plain ssh, ASK-92). It runs on the
 	// stdin goroutine and must not block.
 	OnCtrlV func()
+	// ReportFailure returns a diagnostic when the attach client fails and its
+	// terminal output would be covered by the returning TUI.
+	ReportFailure bool
 }
 
 // indexSwitchKey returns the index of the switch key in data and
@@ -742,6 +747,12 @@ func (s *Session) AttachWithOptions(ctx context.Context, opts AttachOptions) (Sw
 	// skips (ASK-140).
 	const terminalStyleReset = "\x1b]8;;\x1b\\\x1b[0m\x1b[24m\x1b[39m\x1b[49m\x1b[r"
 	outputDone := make(chan struct{})
+	var output io.Writer = os.Stdout
+	var diagnostic *attachDiagnostic
+	if opts.ReportFailure {
+		diagnostic = &attachDiagnostic{}
+		output = io.MultiWriter(os.Stdout, diagnostic)
+	}
 
 	// Goroutine 1: Copy PTY output to stdout
 	wg.Add(1)
@@ -752,7 +763,7 @@ func (s *Session) AttachWithOptions(ctx context.Context, opts AttachOptions) (Sw
 		if !opts.TimingStart.IsZero() {
 			src = &firstByteTimer{r: ptmx, op: "tui.attach", start: opts.TimingStart}
 		}
-		_, err := io.Copy(os.Stdout, src)
+		_, err := io.Copy(output, src)
 		if err != nil && err != io.EOF {
 			// Only report non-EOF errors (EOF is normal on PTY close)
 			select {
@@ -864,6 +875,15 @@ func (s *Session) AttachWithOptions(ctx context.Context, opts AttachOptions) (Sw
 			// Context cancelled is normal (from detach key)
 			if ctx.Err() != nil {
 				attachErr = nil
+			} else if diagnostic != nil {
+				select {
+				case <-detachCh:
+					attachErr = nil
+				default:
+					// Read the client's final message before cleanup closes the PTY.
+					_, _ = waitForAttachOutputDrain(outputDone, attachOutputDrainTimeout)
+					attachErr = diagnostic.failure(err)
+				}
 			}
 		} else {
 			attachErr = nil
@@ -1028,11 +1048,37 @@ func (s *Session) StreamOutput(ctx context.Context, w io.Writer) error {
 // attachReadOnlyCmd uses the caller's terminal directly.
 
 func (s *Session) attachCmd(ctx context.Context) *exec.Cmd {
-	return s.tmuxCmdContext(ctx, "-u", "attach-session", "-t", s.Name)
+	return withoutOuterTmux(s.tmuxCmdContext(ctx, "-u", "attach-session", "-t", s.Name))
 }
 
 func (s *Session) attachReadOnlyCmd(ctx context.Context) *exec.Cmd {
-	return s.tmuxCmdContext(ctx, "-u", "attach-session", "-r", "-t", s.Name)
+	return withoutOuterTmux(s.tmuxCmdContext(ctx, "-u", "attach-session", "-r", "-t", s.Name))
+}
+
+// A new attach client owns a different PTY. Inherited TMUX can make tmux
+// mistake it for an existing pane, including a dead pane with a reused PTY.
+// Name the same server explicitly before removing the outer pane identity.
+func withoutOuterTmux(cmd *exec.Cmd) *exec.Cmd {
+	path := socketPathFromTmuxEnv(os.Getenv("TMUX"))
+	if path == "" {
+		return cmd
+	}
+	args := cmd.Args[1:]
+	if socketNameFlag(args) == "" && socketPathFlag(args) == "" {
+		index := 1
+		if len(args) > 0 && args[0] == tmuxutf8.Flag {
+			index++
+		}
+		prefix := append([]string{}, cmd.Args[:index]...)
+		prefix = append(prefix, "-S", path)
+		cmd.Args = append(prefix, cmd.Args[index:]...)
+	}
+	env := cmd.Env
+	if env == nil {
+		env = childenv.ForSelfReexec()
+	}
+	cmd.Env = childenv.SelfReexecFilter(env, "TMUX", "TMUX_PANE")
+	return cmd
 }
 
 func (s *Session) resizeCmd(cols, rows int) *exec.Cmd {
