@@ -32,6 +32,9 @@ func TestNewSessionAgentPickerUsesNamedAccountsAndDefaults(t *testing.T) {
 			t.Fatalf("picker did not show %q", label)
 		}
 	}
+	if strings.Index(view, "codex") > strings.Index(view, "claude-general") {
+		t.Fatal("Codex must be shown first")
+	}
 	for _, label := range []string{"Name:", "Path:", "Model ID:", "Reasoning effort", "More options", "YOLO"} {
 		if strings.Contains(view, label) {
 			t.Fatalf("picker showed a hidden field: %s", label)
@@ -40,6 +43,11 @@ func TestNewSessionAgentPickerUsesNamedAccountsAndDefaults(t *testing.T) {
 	if d.GetClaudeAccount() != "general" || d.shouldHandleEnterLocally() {
 		t.Fatal("Enter must create with the selected general account")
 	}
+	d, _ = d.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	if d.GetSelectedCommand() != "codex" || d.GetClaudeAccount() != "" {
+		t.Fatal("Codex must come before the Claude accounts without inheriting their slot")
+	}
+	d, _ = d.Update(tea.KeyMsg{Type: tea.KeyRight})
 	d, _ = d.Update(tea.KeyMsg{Type: tea.KeyRight})
 	if d.GetClaudeAccount() != "nulp" {
 		t.Fatal("the second Claude choice must select the existing nulp slot")
@@ -47,10 +55,6 @@ func TestNewSessionAgentPickerUsesNamedAccountsAndDefaults(t *testing.T) {
 	name, gotPath, tool := d.GetValues()
 	if name != "" || gotPath != path || tool != "claude" {
 		t.Fatalf("picker returned %q, %q, %q", name, gotPath, tool)
-	}
-	d, _ = d.Update(tea.KeyMsg{Type: tea.KeyRight})
-	if d.GetSelectedCommand() != "codex" || d.GetClaudeAccount() != "" {
-		t.Fatal("Claude account carried over to Codex")
 	}
 	d, _ = d.Update(tea.KeyMsg{Type: tea.KeyRight})
 	_, _, command := d.GetValues()
