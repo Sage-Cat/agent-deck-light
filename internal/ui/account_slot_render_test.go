@@ -14,14 +14,23 @@ import (
 // Slots are configured here so the inherited case stays covered; the
 // no-slots-configured gate lives in account_slot_gate_test.go.
 func TestStoredAccountRenderBaseline(t *testing.T) {
-	slots := []string{"personal", "work", "", "inherited", " 日本 e\u0301 🚀 ", "quote\"slash\\", "\x1b]0;injected\a\r\n\u0085\u202e"}
-	for _, account := range slots {
+	tests := []struct {
+		account string
+		badge   string
+	}{
+		{"personal", "[personal]"},
+		{"work", "[work]"},
+		{"", "[inherited]"},
+		{"inherited", `["inherited"]`},
+		{" 日本 e\u0301 🚀 ", `[" 日本 é 🚀 "]`},
+		{"quote\"slash\\", `["quote\"slash\\"]`},
+		{"\x1b]0;injected\a\r\n\u0085\u202e", `["\x1b]0;injected\a\r\n\u0085\u202e"]`},
+	}
+	for _, test := range tests {
+		account := test.account
 		t.Run(strconv.Quote(account), func(t *testing.T) {
 			inst := &session.Instance{ID: "account-render", Title: "same-title", Tool: "shell", Status: session.StatusIdle, Account: account}
-			label := strconv.Quote(account)
-			if account == "" {
-				label = "inherited"
-			}
+			label := storedAccountLabel(account)
 			for _, refreshed := range []bool{false, true} {
 				name := "fallback"
 				if refreshed {
@@ -38,7 +47,7 @@ func TestStoredAccountRenderBaseline(t *testing.T) {
 						var b strings.Builder
 						h.renderSessionItem(&b, session.Item{Type: session.ItemTypeSession, Session: inst, Level: 1, Path: "work", IsLastInGroup: true}, selected, h.getSessionRenderSnapshot(), 240)
 						row := b.String()
-						require.Contains(t, row, "[account:"+label+"]", "stored slot must be visible on each session row")
+						require.Contains(t, row, test.badge, "stored slot must be visible on each session row")
 						require.Equal(t, 1, strings.Count(row, "\n"), "account controls cannot add logical rows")
 						require.NotContains(t, row, "\x1b]0;injected")
 						require.NotContains(t, row, "\a")
