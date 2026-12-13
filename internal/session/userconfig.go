@@ -690,6 +690,11 @@ type UISettings struct {
 	// top-3 pass to ASK-110). Ctrl+S creates in both modes.
 	NewSessionEnterAdvances *bool `toml:"new_session_enter_advances"`
 
+	// NewSessionAgentPicker shows only the agent selector for local session creation.
+	NewSessionAgentPicker bool `toml:"new_session_agent_picker,omitempty"`
+	// NewSessionClaudeLabels overrides the picker label for each named Claude account.
+	NewSessionClaudeLabels map[string]string `toml:"new_session_claude_labels,omitempty"`
+
 	// AttachOnCreate controls whether creating a session in the TUI (the `n`
 	// new-session dialog) immediately attaches to the new session's pane
 	// instead of only moving the cursor to it. Default false: creating a

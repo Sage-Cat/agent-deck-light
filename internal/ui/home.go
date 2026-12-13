@@ -9590,6 +9590,10 @@ func (h *Home) openLocalNewSessionDialog() tea.Cmd {
 	conductors := h.activeConductorSessions()
 	suggestedParentID := h.suggestConductorParent()
 	h.newDialog.ShowInGroup(groupPath, groupName, defaultPath, conductors, suggestedParentID)
+	if cfg, _ := session.LoadUserConfig(); cfg != nil && cfg.UI.NewSessionAgentPicker {
+		h.newDialog.enableAgentPicker(cfg)
+		return nil
+	}
 	h.newDialog.SetWhereChoices(newDialogWhereChoicesFromConfig())
 	// The Claude hooks question rides in the form while it is undecided
 	// (ASK-211); the old startup box no longer appears.

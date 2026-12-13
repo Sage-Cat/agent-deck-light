@@ -185,6 +185,8 @@ type NewDialog struct {
 	visible               bool
 	presetCommands        []string
 	commandCursor         int
+	agentChoices          []newSessionAgentChoice
+	agentChoiceCursor     int
 	parentGroupPath       string
 	parentGroupName       string
 	pathSuggestions       []string // filtered subset of path suggestions shown in dropdown.
@@ -569,6 +571,7 @@ func NewNewDialog() *NewDialog {
 // ShowInGroup shows the dialog with a pre-selected parent group and optional default path.
 // conductors is the list of active conductor sessions available as parent options.
 func (d *NewDialog) ShowInGroup(groupPath, groupName, defaultPath string, conductors []*session.Instance, suggestedParentID string) {
+	d.agentChoices = nil
 	d.restoreLocalPresets()
 	d.remoteTarget = false
 	d.moreOptions = false
@@ -645,6 +648,7 @@ func (d *NewDialog) ShowInGroup(groupPath, groupName, defaultPath string, conduc
 	if defaultPath != "" {
 		d.pathInput.SetValue(tildePath(defaultPath))
 	} else {
+		d.pathInput.SetValue("")
 		cwd, err := os.Getwd()
 		if err == nil {
 			d.pathInput.SetValue(tildePath(cwd))
@@ -895,6 +899,9 @@ func (d *NewDialog) IsModelTypeCustomHighlighted() bool {
 }
 
 func (d *NewDialog) shouldHandleEnterLocally() bool {
+	if d.agentPickerActive() {
+		return false
+	}
 	// An open dropdown always owns Enter (select / close).
 	if d.suggestionsActive || d.modelSuggestionActive {
 		return true
@@ -1670,6 +1677,11 @@ func (d *NewDialog) GetClaudeAccount() string {
 	if !d.isClaudeSelected() {
 		return ""
 	}
+	if d.agentPickerActive() {
+		if account := d.agentChoices[d.agentChoiceCursor].account; account != "" {
+			return account
+		}
+	}
 	return d.claudeOptions.GetAccount()
 }
 
@@ -2281,6 +2293,12 @@ func (d *NewDialog) isTextInputFocused() bool {
 
 func (d *NewDialog) Update(msg tea.Msg) (*NewDialog, tea.Cmd) {
 	if !d.visible {
+		return d, nil
+	}
+	if d.agentPickerActive() {
+		if key, ok := msg.(tea.KeyMsg); ok {
+			d.updateAgentPicker(key.String())
+		}
 		return d, nil
 	}
 
@@ -3386,6 +3404,9 @@ func (d *NewDialog) renderMultiRepoSection(content *strings.Builder, cur focusTa
 func (d *NewDialog) View() string {
 	if !d.visible {
 		return ""
+	}
+	if d.agentPickerActive() {
+		return d.viewAgentPicker()
 	}
 
 	cur := d.currentTarget()

@@ -263,6 +263,10 @@ func (h *Home) handleNewDialogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Only non-worktree sessions may need interactive "create directory" confirmation.
 		if !worktreeEnabled {
 			if _, err := os.Stat(path); os.IsNotExist(err) {
+				if h.newDialog.agentPickerActive() {
+					h.newDialog.SetError("Working directory no longer exists")
+					return h, nil
+				}
 				h.newDialog.Hide()
 				h.confirmDialog.ShowCreateDirectory(path, name, command, groupPath, toolOptionsJSON, claudeExtraArgs, claudeStartQuery, claudeAccount, launchModelID, parentSessionID, parentProjectPath)
 				h.createDirName, h.createDirFromForm = typedName, true
@@ -326,7 +330,7 @@ func (h *Home) handleNewDialogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			parentSessionID,
 			parentProjectPath,
 			tempID,
-			false, // not auto-named — user went through the full create dialog
+			h.newDialog.agentPickerActive(),
 		))
 
 	case msg.String() == "esc":
