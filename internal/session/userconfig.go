@@ -4641,6 +4641,10 @@ type DisplaySettings struct {
 	// The active filter remains selected even when no sessions match.
 	DefaultFilter string `toml:"default_filter,omitempty"`
 
+	// ShowAllSessions keeps the active list unfiltered and expanded. The
+	// archive remains available in its own view. Default: false.
+	ShowAllSessions bool `toml:"show_all_sessions,omitempty"`
+
 	// ActiveFilterLabel sets the label shown on the filter pill when the active
 	// filter is engaged. Default: "Open". Examples: "Active", "Live", "Open".
 	ActiveFilterLabel string `toml:"active_filter_label,omitempty"`

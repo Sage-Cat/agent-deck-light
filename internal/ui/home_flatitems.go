@@ -141,7 +141,7 @@ func (h *Home) sessionHasWindows(item session.Item) bool {
 // list emits every session by design, so a fold key or badge there would
 // flip state nothing reads (CodeRabbit, #2636).
 func (h *Home) sessionHasChildren(item session.Item) bool {
-	if h.embeddedLayout && h.sidebarMode == sidebarFlat {
+	if h.unfilteredActiveList() || h.embeddedLayout && h.sidebarMode == sidebarFlat {
 		return false
 	}
 	return h.sessionChildCount(item) > 0
@@ -283,7 +283,7 @@ func (h *Home) remoteSessionChildCount(item session.Item) int {
 	if item.Type != session.ItemTypeRemoteSession || item.RemoteSession == nil || item.IsSubSession {
 		return 0
 	}
-	if h.embeddedLayout && h.sidebarMode == sidebarFlat {
+	if h.unfilteredActiveList() || h.embeddedLayout && h.sidebarMode == sidebarFlat {
 		return 0
 	}
 	return h.remoteChildCounts[item.RemoteName][item.RemoteSession.ID]
@@ -348,7 +348,7 @@ func (h *Home) moveCursorToRemoteGroup(remoteName, path string) {
 
 // isRemoteGroupCollapsed reports whether a remote header is folded shut.
 func (h *Home) isRemoteGroupCollapsed(path string) bool {
-	return h.remoteGroupsCollapsed[path]
+	return !h.unfilteredActiveList() && h.remoteGroupsCollapsed[path]
 }
 
 // setRemoteGroupCollapsed folds a remote header open or shut, rebuilds the tree
@@ -356,6 +356,9 @@ func (h *Home) isRemoteGroupCollapsed(path string) bool {
 // state was already what was asked for, so callers can fall through to
 // navigation instead of repainting for nothing.
 func (h *Home) setRemoteGroupCollapsed(remoteName, path string, collapsed bool) bool {
+	if h.unfilteredActiveList() {
+		return false
+	}
 	if h.remoteGroupsCollapsed == nil {
 		h.remoteGroupsCollapsed = make(map[string]bool)
 	}
@@ -478,6 +481,10 @@ func (h *Home) rebuildFlatItemsPreservingSelectionAt(identity selectedItemIdenti
 	h.syncViewport()
 }
 
+func (h *Home) unfilteredActiveList() bool {
+	return h.showAllSessions && h.statusFilter != FilterModeArchived
+}
+
 // rebuildFlatItems rebuilds the flattened view from group tree
 func (h *Home) rebuildFlatItems() {
 	h.rebuildFlatItemsAt(time.Now())
@@ -503,10 +510,18 @@ func (h *Home) rebuildFlatItemsAt(now time.Time) {
 	}
 
 	startStatusFilter, startTimeFilter := h.statusFilter, h.timeFilter
-	parentFolds, foldsFiltered := h.partitionParentFolds(now)
-	allItems := h.groupTree.FlattenWithParentFolds(parentFolds)
-	if h.embeddedLayout && h.sidebarMode == sidebarFlat {
+	showAll := h.unfilteredActiveList()
+	var allItems []session.Item
+	var foldsFiltered bool
+	switch {
+	case h.embeddedLayout && h.sidebarMode == sidebarFlat:
 		allItems = flatSidebarItemsFromTree(h.groupTree)
+	case showAll:
+		allItems = h.groupTree.FlattenExpanded()
+	default:
+		var parentFolds map[string]bool
+		parentFolds, foldsFiltered = h.partitionParentFolds(now)
+		allItems = h.groupTree.FlattenWithParentFolds(parentFolds)
 	}
 
 	// Partition archived vs active before status filters. Group membership is
@@ -713,8 +728,8 @@ func (h *Home) rebuildFlatItemsAt(now time.Time) {
 		return
 	}
 
-	// Apply group scope filter (composes with status filter above)
-	if h.groupScope != "" {
+	// The launch group remains available as a creation target.
+	if h.groupScope != "" && !showAll {
 		scoped := make([]session.Item, 0, len(h.flatItems))
 		for _, item := range h.flatItems {
 			if h.isInGroupScope(item.Path) {
@@ -799,10 +814,8 @@ func (h *Home) rebuildFlatItemsAt(now time.Time) {
 	if len(remotes) > 0 {
 		flat := h.embeddedLayout && h.sidebarMode == sidebarFlat
 		collapsed := h.remoteGroupsCollapsed
-		if flat {
-			// Flat presentation has no headers to reopen hidden descendants.
-			// Keep the saved folds for the next switch to grouped presentation.
-			// Parent folds (#3223) are skipped the same way below.
+		if flat || showAll {
+			// Keep saved folds for views that respect them.
 			collapsed = nil
 		}
 		for _, remoteName := range remoteNames {
@@ -837,7 +850,7 @@ func (h *Home) rebuildFlatItemsAt(now time.Time) {
 			// and gets no badge.
 			var parentFolds map[string]bool
 			var childCounts map[string]int
-			if !flat {
+			if !flat && !showAll {
 				parentFolds = h.remoteParentChildrenCollapsed[remoteName]
 				childCounts = make(map[string]int)
 				h.remoteChildCounts[remoteName] = childCounts

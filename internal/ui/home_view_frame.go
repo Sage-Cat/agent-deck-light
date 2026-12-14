@@ -706,7 +706,7 @@ func (h *Home) renderFrame() string {
 			Bold(true)
 		titleText = "Agent Deck " + profileStyle.Render("["+h.profile+"]")
 	}
-	if h.groupScope != "" {
+	if h.groupScope != "" && !h.unfilteredActiveList() {
 		scopeStyle := lipgloss.NewStyle().
 			Foreground(ColorPurple).
 			Bold(true)
@@ -2609,10 +2609,12 @@ func (h *Home) curatedContextHints(item session.Item) []footerHint {
 	switch item.Type {
 	case session.ItemTypeGroup:
 		// Group row: collapse/expand first (Tab; also l/h), then create/manage.
-		if item.Group != nil && item.Group.Expanded {
-			add("Tab", "collapse")
-		} else {
-			add("Tab", "expand")
+		if !h.unfilteredActiveList() {
+			if item.Group != nil && item.Group.Expanded {
+				add("Tab", "collapse")
+			} else {
+				add("Tab", "expand")
+			}
 		}
 		add(newQuick, "new")
 		add(h.actionKey(hotkeyRename), "rename")
@@ -2826,16 +2828,17 @@ func (h *Home) renderFilterBarHint() []string {
 		}
 		segs = append(segs, mark("t", true)+dim.Render(" "+label))
 	}
-	segs = append(segs, []string{
-		mark("!", h.statusFilter == session.StatusRunning) +
-			mark("@", h.statusFilter == session.StatusWaiting) +
-			mark("#", h.statusFilter == session.StatusIdle) +
-			mark(FilterKeyError, h.statusFilter == session.StatusError) +
-			dim.Render(" filter"),
-		mark("0", h.statusFilter == "") + dim.Render(" all"),
-		mark(FilterKeyActive, h.statusFilter == FilterModeActive) + dim.Render(" open"),
-		mark(FilterKeyArchived, h.statusFilter == FilterModeArchived) + dim.Render(" archived"),
-	}...)
+	if !h.showAllSessions {
+		segs = append(segs,
+			mark("!", h.statusFilter == session.StatusRunning)+
+				mark("@", h.statusFilter == session.StatusWaiting)+
+				mark("#", h.statusFilter == session.StatusIdle)+
+				mark(FilterKeyError, h.statusFilter == session.StatusError)+dim.Render(" filter"),
+			mark("0", h.statusFilter == "")+dim.Render(" all"),
+			mark(FilterKeyActive, h.statusFilter == FilterModeActive)+dim.Render(" open"),
+		)
+	}
+	segs = append(segs, mark(FilterKeyArchived, h.statusFilter == FilterModeArchived)+dim.Render(" archived"))
 
 	// View-mode indicator (running-on-top / populated-on-top), only when active.
 	if h.groupViewMode == session.GroupViewNormal {
@@ -2843,7 +2846,7 @@ func (h *Home) renderFilterBarHint() []string {
 	}
 
 	// Time-range filter indicator (today / 3 days / 7 days / 30 days), only when active.
-	if h.timeFilter == session.TimeFilterAll {
+	if !h.showAllSessions && h.timeFilter == session.TimeFilterAll {
 		segs = append(segs, mark(timeFilterKey, false)+dim.Render(" time"))
 	}
 	return segs

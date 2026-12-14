@@ -292,6 +292,7 @@ func NewHomeWithProfileAndMode(profile string, headless bool) *Home {
 		h.claimPolling = cfg.ClaimPollingEnabled()
 		h.fullRepaint = cfg.Display.GetFullRepaint()
 		h.defaultFilter = cfg.Display.GetDefaultFilter()
+		h.showAllSessions = cfg.Display.ShowAllSessions
 		h.activeFilterLabel = cfg.Display.ActiveFilterLabel
 		h.activeFilterExcludes = cfg.Display.GetActiveFilterExcludes()
 		h.hiddenToolBadge = hiddenToolBadgeFor(cfg)
@@ -356,7 +357,11 @@ func NewHomeWithProfileAndMode(profile string, headless bool) *Home {
 	// Apply default_filter from config if no filter was restored from persisted state.
 	// Concrete status filters fall back to All when nothing matches; the active
 	// filter remains selected so stopped/error rows stay hidden across restarts.
-	if h.statusFilter == "" && h.defaultFilter != "" {
+	if h.showAllSessions {
+		h.statusFilter = ""
+		h.activeFilterHideStopped = false
+		h.timeFilter = session.TimeFilterAll
+	} else if h.statusFilter == "" && h.defaultFilter != "" {
 		h.statusFilter = session.Status(h.defaultFilter)
 	}
 

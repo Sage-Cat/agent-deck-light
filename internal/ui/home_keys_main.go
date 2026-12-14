@@ -732,6 +732,9 @@ func (h *Home) mouseYToItemIndex(y int) int {
 }
 
 func (h *Home) changeStatusFilter(filter session.Status) tea.Cmd {
+	if h.showAllSessions && filter != "" && filter != FilterModeArchived {
+		return nil
+	}
 	selectedBefore := h.captureSelectedItemIdentity()
 	h.keepEmptyFilter = true
 	// % cycles All -> Open -> Open+stopped hidden -> All when the configured

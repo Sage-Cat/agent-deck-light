@@ -695,7 +695,7 @@ func (t *GroupTree) ancestorsExpanded(path string, memo map[string]bool) bool {
 // parent-child list expanded (the behavior before #2631). Equivalent to
 // FlattenWithParentFolds(nil).
 func (t *GroupTree) Flatten() []Item {
-	return t.flatten(nil)
+	return t.flatten(nil, false)
 }
 
 // FlattenWithParentFolds is Flatten with parent-child list folds (#2631):
@@ -703,10 +703,16 @@ func (t *GroupTree) Flatten() []Item {
 // sub-sessions. The parent row itself always renders, mirroring how a
 // collapsed group keeps its header while hiding its sessions.
 func (t *GroupTree) FlattenWithParentFolds(foldedParents map[string]bool) []Item {
-	return t.flatten(foldedParents)
+	return t.flatten(foldedParents, false)
 }
 
-func (t *GroupTree) flatten(foldedParents map[string]bool) []Item {
+// FlattenExpanded includes every group's sessions and all sub-sessions
+// without changing the saved expansion state.
+func (t *GroupTree) FlattenExpanded() []Item {
+	return t.flatten(nil, true)
+}
+
+func (t *GroupTree) flatten(foldedParents map[string]bool, allExpanded bool) []Item {
 	items := []Item{}
 
 	// Visibility memo shared by every group in this pass (see ancestorsExpanded).
@@ -714,10 +720,12 @@ func (t *GroupTree) flatten(foldedParents map[string]bool) []Item {
 	// actually collapsed: with nothing collapsed anywhere, every group is
 	// visible and the ancestor walk is skipped entirely.
 	var visibleMemo map[string]bool
-	for _, g := range t.GroupList {
-		if !g.Expanded {
-			visibleMemo = make(map[string]bool, len(t.GroupList))
-			break
+	if !allExpanded {
+		for _, g := range t.GroupList {
+			if !g.Expanded {
+				visibleMemo = make(map[string]bool, len(t.GroupList))
+				break
+			}
 		}
 	}
 
@@ -740,7 +748,7 @@ func (t *GroupTree) flatten(foldedParents map[string]bool) []Item {
 		})
 
 		// Add sessions if expanded
-		if group.Expanded {
+		if allExpanded || group.Expanded {
 			// Separate top-level rows from nested sub-sessions. A sub-session
 			// nests only when its parent is a top-level row of this group
 			// (rendersNested); otherwise it is drawn as a top-level row at its

@@ -353,15 +353,16 @@ func (h *Home) renderGroupItem(
 	indent := strings.Repeat(strings.Repeat(" ", spacingNormal), max(0, item.Level))
 
 	// Expand/collapse indicator with filled triangles (using cached styles)
+	expanded := group.Expanded || h.unfilteredActiveList()
 	var expandIcon string
 	if selected {
-		if group.Expanded {
+		if expanded {
 			expandIcon = GroupExpandSelStyle.Render("▾")
 		} else {
 			expandIcon = GroupExpandSelStyle.Render("▸")
 		}
 	} else {
-		if group.Expanded {
+		if expanded {
 			expandIcon = GroupExpandStyle.Render("▾") // Filled triangle for expanded
 		} else {
 			expandIcon = GroupExpandStyle.Render("▸") // Filled triangle for collapsed
@@ -381,13 +382,13 @@ func (h *Home) renderGroupItem(
 	// A collapsed group hides the session whose name is tinted; carry the tint
 	// to the group name so the signal stays visible. Selected rows keep the
 	// selected style, expanded groups already show the tinted row.
-	if stats.tinted > 0 && !group.Expanded && !selected {
+	if stats.tinted > 0 && !expanded && !selected {
 		nameStyle = nameStyle.Foreground(lipgloss.Color(stats.tint))
 	}
 	countStr := countStyle.Render(fmt.Sprintf(" (%d)", stats.sessionCount))
 	// A collapsed group hides the row holding the voice mic: say so on the
 	// header (voice_badge.go). An expanded group's row already shows it.
-	if !group.Expanded && h.voiceInLocalGroup(group.Path) {
+	if !expanded && h.voiceInLocalGroup(group.Path) {
 		countStr += h.voiceGroupMarker(selected)
 	}
 	if h.compactEmbeddedSidebar() {
