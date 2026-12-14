@@ -21,7 +21,6 @@ func TestShowAllSessionsKeepsActiveRowsVisible(t *testing.T) {
 	home.groupTree = session.NewGroupTree(rows)
 	home.groupTree.CollapseGroup("phd")
 	home.parentChildrenCollapsed["parent"] = true
-	home.SetGroupScope("main")
 	home.rebuildFlatItems()
 
 	assertActiveRows := func() {
@@ -49,4 +48,15 @@ func TestShowAllSessionsKeepsActiveRowsVisible(t *testing.T) {
 	}
 	press('^')
 	assertActiveRows()
+
+	home.SetGroupScope("main")
+	home.rebuildFlatItems()
+	for _, id := range []string{"parent", "child"} {
+		if home.flatItemIndexByID(id) < 0 {
+			t.Errorf("scoped view omitted %q", id)
+		}
+	}
+	if home.flatItemIndexByID("error") >= 0 {
+		t.Error("session from another group appeared in scoped All view")
+	}
 }
