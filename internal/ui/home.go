@@ -2999,8 +2999,13 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 			slog.Bool("has_err", msg.err != nil),
 			slog.String("temp_id", msg.tempID),
 			slog.Bool("has_instance", msg.instance != nil))
-		// The first session of a fresh install starts the hint bar (ASK-211).
 		if msg.err == nil && msg.instance != nil {
+			// Show all statuses so the new session stays visible as it starts.
+			// Starting counts as Idle, but the first status probe can move it
+			// to Waiting or Running before the user opens it.
+			h.statusFilter = ""
+			h.activeFilterHideStopped = false
+			// The first session of a fresh install starts the hint bar (ASK-211).
 			h.startOnboardingHints(msg.instance.Title)
 		}
 		h.releaseTitle(msg.reservedTitle)
