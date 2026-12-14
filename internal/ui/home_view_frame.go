@@ -706,7 +706,7 @@ func (h *Home) renderFrame() string {
 			Bold(true)
 		titleText = "Agent Deck " + profileStyle.Render("["+h.profile+"]")
 	}
-	if h.groupScope != "" && !h.unfilteredActiveList() {
+	if h.groupScope != "" {
 		scopeStyle := lipgloss.NewStyle().
 			Foreground(ColorPurple).
 			Bold(true)

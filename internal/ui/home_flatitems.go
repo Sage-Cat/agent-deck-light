@@ -728,8 +728,8 @@ func (h *Home) rebuildFlatItemsAt(now time.Time) {
 		return
 	}
 
-	// The launch group remains available as a creation target.
-	if h.groupScope != "" && !showAll {
+	// An explicit group scope also applies in the All view.
+	if h.groupScope != "" {
 		scoped := make([]session.Item, 0, len(h.flatItems))
 		for _, item := range h.flatItems {
 			if h.isInGroupScope(item.Path) {
