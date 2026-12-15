@@ -413,6 +413,21 @@ func (i *Instance) bindCodexSessionFromHook(sessionID, hookEvent string) error {
 	// poll. WriteCodexSessionBinding rewrites only the typed schema
 	// fields via json_set, leaving every other tool_data key untouched.
 	detectedAt := time.Now()
+	if err := i.persistCodexSessionBinding(sessionID, detectedAt); err != nil {
+		return err
+	}
+	i.CodexSessionID = sessionID
+	i.recordCodexOwnership(sessionID)
+	i.CodexDetectedAt = detectedAt
+	i.hookSessionID = sessionID
+
+	if i.tmuxSession != nil && i.tmuxSession.Exists() {
+		_ = i.tmuxSession.SetEnvironment("CODEX_SESSION_ID", sessionID)
+	}
+	return nil
+}
+
+func (i *Instance) persistCodexSessionBinding(sessionID string, detectedAt time.Time) error {
 	// Web mutators save live instances through a short-lived Storage, which
 	// can leave the owning handle closed; withOwningStateDB reopens the owning
 	// path then, never an unrelated profile's global database.
@@ -425,15 +440,22 @@ func (i *Instance) bindCodexSessionFromHook(sessionID, hookEvent string) error {
 			slog.String("error", err.Error()))
 		return err
 	}
-	i.CodexSessionID = sessionID
-	i.recordCodexOwnership(sessionID)
-	i.CodexDetectedAt = detectedAt
-	i.hookSessionID = sessionID
-
-	if i.tmuxSession != nil && i.tmuxSession.Exists() {
-		_ = i.tmuxSession.SetEnvironment("CODEX_SESSION_ID", sessionID)
-	}
 	return nil
+}
+
+// bindCodexSessionFromPane makes a live detection durable before callers
+// publish it to tmux. A status-only refresh may leave tool_data untouched.
+func (i *Instance) bindCodexSessionFromPane(sessionID string) bool {
+	if sessionID != i.CodexSessionID || i.CodexDetectedAt.IsZero() {
+		detectedAt := time.Now()
+		if err := i.persistCodexSessionBinding(sessionID, detectedAt); err != nil {
+			return false
+		}
+		i.CodexSessionID = sessionID
+		i.CodexDetectedAt = detectedAt
+	}
+	i.recordCodexOwnership(sessionID)
+	return true
 }
 
 // bindGeminiSessionFromHook is the Gemini counterpart of
