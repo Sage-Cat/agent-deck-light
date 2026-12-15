@@ -338,6 +338,7 @@ func (i *Instance) terminatedPaneStatusFor(pass *StatusUpdatePass) Status {
 		exitCode, haveExitCode = i.trackedCommandExitReceipt()
 	}
 	status, substate := classifyTerminatedPaneFor(pass, exitCode, haveExitCode, i.Tool, i.hookStatus)
+	status, substate = classifyRebootLoss(status, substate, haveExitCode, i.ID)
 	status, substate = i.classifyCustomCommandExit(status, substate, exitCode, haveExitCode)
 	i.terminatedPaneSubstate = substate
 	i.setTerminatedPaneExitCode(exitCode, haveExitCode)
@@ -350,6 +351,7 @@ func (i *Instance) terminatedPaneStatusFor(pass *StatusUpdatePass) Status {
 // answers the tool checks from its config (nil: read per call).
 func (i *Instance) applyTerminatedPaneStatusOf(pass *StatusUpdatePass, tmuxSession *tmux.Session) {
 	tool := i.Tool
+	instanceID := i.ID
 	receiptPath := i.trackedCommandExitReceiptPath()
 	paneDeadExitStatus := i.paneDeadExitStatusForTest
 	hookStatus := i.hookStatus
@@ -366,6 +368,7 @@ func (i *Instance) applyTerminatedPaneStatusOf(pass *StatusUpdatePass, tmuxSessi
 		exitCode, haveExitCode = readCommandExitReceipt(receiptPath)
 	}
 	status, substate := classifyTerminatedPaneFor(pass, exitCode, haveExitCode, tool, hookStatus)
+	status, substate = classifyRebootLoss(status, substate, haveExitCode, instanceID)
 	i.mu.Lock()
 
 	if i.Status != StatusStopped {
@@ -466,6 +469,35 @@ func classifyTerminatedPaneFor(pass *StatusUpdatePass, exitCode int, haveExitCod
 		}
 	}
 	return StatusError, SubstateNone
+}
+
+// classifyRebootLoss turns a terminated-pane error verdict reached without an
+// exit status into stopped when the instance's last spawn predates the current
+// boot: the pane went down with the host, not with a failure of its own. An
+// exit status, a receipt from the current boot and a missing receipt keep the
+// verdict, so crashes and failed starts in this boot still read as errors.
+func classifyRebootLoss(status Status, substate Substate, haveExitCode bool, instanceID string) (Status, Substate) {
+	if haveExitCode || status != StatusError || !spawnPredatesBoot(instanceID) {
+		return status, substate
+	}
+	return StatusStopped, SubstateNone
+}
+
+// spawnPredatesBoot reports whether the instance's ownership receipt was
+// recorded in an earlier boot. The receipt keeps the boot id of the last spawn
+// until the next spawn or teardown retires it, so it survives the reboot that
+// took the pane. An unreadable receipt, a receipt without a boot id and an
+// unreadable current boot id are no evidence.
+func spawnPredatesBoot(instanceID string) bool {
+	if instanceID == "" {
+		return false
+	}
+	receipt, err := ownershipStore().Load(instanceID)
+	if err != nil || receipt == nil || receipt.BootID == "" {
+		return false
+	}
+	boot, err := ownershipProber.BootID()
+	return err == nil && boot != "" && boot != receipt.BootID
 }
 
 func (i *Instance) UpdateStatus() error {

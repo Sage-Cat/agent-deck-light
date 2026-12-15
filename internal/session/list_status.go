@@ -121,6 +121,7 @@ func (i *Instance) classifyAbsentError(sess *tmux.Session) {
 		exitCode, haveExitCode = readCommandExitReceipt(path)
 	}
 	status, substate := classifyTerminatedPane(exitCode, haveExitCode, i.Tool, i.hookStatus)
+	status, substate = classifyRebootLoss(status, substate, haveExitCode, i.ID)
 	status, substate = i.classifyCustomCommandExit(status, substate, exitCode, haveExitCode)
 	i.Status = status
 	i.terminatedPaneSubstate = substate
