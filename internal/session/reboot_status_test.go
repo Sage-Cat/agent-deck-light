@@ -180,3 +180,47 @@ func TestStatusBootChanged_NoTmuxSession(t *testing.T) {
 		})
 	}
 }
+
+// A start that fails in the current boot passes the ownership guard first,
+// which retires the receipt from the earlier boot. The failure therefore keeps
+// its error verdict instead of reading as a reboot loss.
+func TestStatusBootChanged_FailedStartInCurrentBootStaysError(t *testing.T) {
+	skipIfNoTmuxBinary(t)
+	isolateRebootStatus(t)
+	ClearUserConfigCache()
+	t.Cleanup(ClearUserConfigCache)
+	old := listStatusSessionNames
+	t.Cleanup(func() { listStatusSessionNames = old })
+	listStatusSessionNames = func(string) (map[string]struct{}, error) {
+		return map[string]struct{}{}, nil
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing-project")
+	inst := NewInstance("reboot-failed-start", missing)
+	inst.Command = "sleep 600"
+	inst.TmuxSocketName = "reboot-failed-start"
+	inst.GetTmuxSession().SocketName = inst.TmuxSocketName
+	inst.LastStartedAt = time.Now().Add(-time.Hour)
+	writeRebootTestReceipt(t, inst.ID, rebootTestBootBefore)
+
+	if err := inst.Start(); err == nil {
+		_ = inst.Kill()
+		t.Fatal("Start succeeded with a missing project path")
+	}
+	if receipt, err := ownershipStore().Load(inst.ID); err != nil || receipt != nil {
+		t.Fatalf("receipt from the earlier boot survived the start attempt: receipt=%v err=%v", receipt, err)
+	}
+
+	inst.SetStatusThreadSafe(StatusError)
+	CLIStatusCandidates([]*Instance{inst})
+	if got := inst.GetStatusThreadSafe(); got != StatusError {
+		t.Fatalf("CLI status after a failed start=%s, want error", got)
+	}
+	inst.mu.Lock()
+	inst.paneDeadExitStatusForTest = func() (int, bool) { return 0, false }
+	inst.applyTerminatedPaneStatusOf(nil, inst.tmuxSession)
+	inst.mu.Unlock()
+	if got := inst.GetStatusThreadSafe(); got != StatusError {
+		t.Fatalf("poll status after a failed start=%s, want error", got)
+	}
+}
