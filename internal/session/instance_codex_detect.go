@@ -104,10 +104,7 @@ func (i *Instance) detectCodexSessionAsync() {
 				return
 			}
 			if fromPane {
-				if !i.bindCodexSessionFromPane(sessionID) {
-					i.mu.Unlock()
-					continue
-				}
+				i.bindCodexSessionFromPane(sessionID)
 			} else {
 				i.CodexSessionID = sessionID
 				i.CodexDetectedAt = time.Now()
@@ -1046,9 +1043,7 @@ func (i *Instance) updateCodexSessionForPass(excludeIDs map[string]bool, forcePr
 					slog.String("new_id", sessionID),
 				)
 			}
-			if !i.bindCodexSessionFromPane(sessionID) {
-				return ""
-			}
+			i.bindCodexSessionFromPane(sessionID)
 			if i.tmuxSession != nil && i.tmuxSession.Exists() && (changed || envSessionID == "") {
 				_ = i.tmuxSession.SetEnvironment("CODEX_SESSION_ID", i.CodexSessionID)
 			}
@@ -1079,7 +1074,8 @@ func (i *Instance) updateCodexSessionForPass(excludeIDs map[string]bool, forcePr
 		return missingProbeDep
 	}
 	if threadID, live := i.liveCodexBootstrapEvidence(pass); live {
-		if threadID != "" && i.bindCodexSessionFromPane(threadID) {
+		if threadID != "" {
+			i.bindCodexSessionFromPane(threadID)
 			if i.tmuxSession != nil && i.tmuxSession.Exists() {
 				_ = i.tmuxSession.SetEnvironment("CODEX_SESSION_ID", threadID)
 			}

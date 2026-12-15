@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -52,6 +53,89 @@ func writeRolloutSource(t *testing.T, home, id, cwd, parent, src, extra string, 
 func noPaneProcess(t *testing.T) {
 	t.Helper()
 	stubCodexPaneOpenPaths(t, nil, errors.New("no pane"))
+}
+
+func TestCodexPanePersistsPreviouslyDetectedBinding(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	storage, err := NewStorageWithProfile("_test-codex-pane-binding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+
+	inst := NewInstanceWithTool("codex-pane-binding", t.TempDir(), "codex")
+	inst = persistAndReload(t, storage, inst, StatusWaiting)
+	checkStoredCodexBinding(t, storage, "")
+
+	// A status pass can recover these fields from tmux before probing the pane.
+	id := generateUUID()
+	detectedAt := time.Now()
+	inst.CodexSessionID = id
+	inst.CodexDetectedAt = detectedAt
+	inst.bindCodexSessionFromPane(id)
+
+	checkStoredCodexBinding(t, storage, id)
+	if !inst.CodexDetectedAt.Equal(detectedAt) {
+		t.Fatalf("detection time = %v, want %v", inst.CodexDetectedAt, detectedAt)
+	}
+}
+
+func TestCodexBindingClearSurvivesReload(t *testing.T) {
+	for _, name := range []string{"missing_rollout", "restart_fresh"} {
+		t.Run(name, func(t *testing.T) {
+			inst, cleanup := startCodexPaneInstance(t, "clear-"+name, codexIdleFrame)
+			defer cleanup()
+			storage, err := NewStorageWithProfile("_test-codex-clear-" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer storage.Close()
+
+			id := generateUUID()
+			home := os.Getenv("CODEX_HOME")
+			rollout := writeRollout(t, home, id, inst.ProjectPath, "", "", time.Now())
+			inst.CodexSessionID = id
+			inst.CodexDetectedAt = time.Now()
+			inst = persistAndReload(t, storage, inst, StatusWaiting)
+			if inst.CodexSessionID != id || !codexRolloutExistsInHome(id, inst.getCodexHomeDir()) {
+				t.Fatalf("fixture missing stored binding or rollout for %s", id)
+			}
+			if err := inst.tmuxSession.SetEnvironment("CODEX_SESSION_ID", id); err != nil {
+				t.Fatal(err)
+			}
+			inst.hookSessionID = id
+
+			if name == "missing_rollout" {
+				if err := os.Remove(rollout); err != nil {
+					t.Fatal(err)
+				}
+				if command := inst.buildCodexCommand(inst.Command); strings.Contains(command, " resume ") {
+					t.Fatalf("missing rollout produced resume command %q", command)
+				}
+			} else if err := inst.clearSessionBindingForFreshStart(); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ := inst.tmuxSession.GetEnvironment("CODEX_SESSION_ID"); got != "" {
+				t.Fatalf("tmux retained discarded binding %q", got)
+			}
+			if inst.CodexSessionID != "" || !inst.CodexDetectedAt.IsZero() || inst.hookSessionID != "" {
+				t.Fatal("discarded binding remains in memory")
+			}
+			checkStoredCodexBinding(t, storage, "")
+		})
+	}
+}
+
+func checkStoredCodexBinding(t *testing.T, storage *Storage, want string) {
+	t.Helper()
+	instances, _, err := storage.LoadWithGroups()
+	if err != nil || len(instances) != 1 {
+		t.Fatalf("reload fixture: %v (%d instances)", err, len(instances))
+	}
+	if got := instances[0].CodexSessionID; got != want {
+		t.Fatalf("stored Codex binding = %q, want %q", got, want)
+	}
 }
 
 // TestCodexLiveRolloutMacappReceiptCase reproduces the Mac app receipt:

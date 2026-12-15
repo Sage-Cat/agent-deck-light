@@ -1265,9 +1265,7 @@ func (i *Instance) buildCodexCommand(baseCommand string) string {
 			slog.String("title", i.Title),
 			slog.String("sid", i.CodexSessionID),
 			slog.String("codex_home", codexHome))
-		i.CodexSessionID = ""
-		i.CodexDetectedAt = time.Time{}
-		ClearHookSessionAnchor(i.ID)
+		i.clearCodexSessionBinding()
 	}
 
 	// Safety net (incident 2026-07-15): codex loads non-user child threads

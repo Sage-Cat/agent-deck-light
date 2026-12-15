@@ -443,19 +443,27 @@ func (i *Instance) persistCodexSessionBinding(sessionID string, detectedAt time.
 	return nil
 }
 
-// bindCodexSessionFromPane makes a live detection durable before callers
-// publish it to tmux. A status-only refresh may leave tool_data untouched.
-func (i *Instance) bindCodexSessionFromPane(sessionID string) bool {
+// bindCodexSessionFromPane keeps the confirmed live ID available for restart.
+// A later probe retries persistence even when the in-memory ID already matches.
+func (i *Instance) bindCodexSessionFromPane(sessionID string) {
 	if sessionID != i.CodexSessionID || i.CodexDetectedAt.IsZero() {
-		detectedAt := time.Now()
-		if err := i.persistCodexSessionBinding(sessionID, detectedAt); err != nil {
-			return false
-		}
 		i.CodexSessionID = sessionID
-		i.CodexDetectedAt = detectedAt
+		i.CodexDetectedAt = time.Now()
 	}
 	i.recordCodexOwnership(sessionID)
-	return true
+	_ = i.persistCodexSessionBinding(sessionID, i.CodexDetectedAt)
+}
+
+// clearCodexSessionBinding removes the ID from sources that can restore it.
+func (i *Instance) clearCodexSessionBinding() {
+	_ = i.persistCodexSessionBinding("", time.Time{})
+	i.CodexSessionID = ""
+	i.CodexDetectedAt = time.Time{}
+	i.hookSessionID = ""
+	ClearHookSessionAnchor(i.ID)
+	if i.tmuxSession != nil && i.tmuxSession.Exists() {
+		_ = i.tmuxSession.UnsetEnvironment("CODEX_SESSION_ID")
+	}
 }
 
 // bindGeminiSessionFromHook is the Gemini counterpart of

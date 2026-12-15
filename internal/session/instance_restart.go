@@ -109,11 +109,10 @@ func (i *Instance) clearSessionBindingForFreshStart() error {
 	}
 
 	if i.Tool == "codex" {
-		i.CodexSessionID = ""
-		i.CodexDetectedAt = time.Time{}
+		i.mu.Lock()
+		i.clearCodexSessionBinding()
 		i.CodexStartedAt = 0
 		i.lastCodexScanAt = time.Time{}
-		i.mu.Lock()
 		i.pendingCodexRestartWarning = ""
 		i.mu.Unlock()
 	}
