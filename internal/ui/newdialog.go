@@ -900,7 +900,7 @@ func (d *NewDialog) IsModelTypeCustomHighlighted() bool {
 
 func (d *NewDialog) shouldHandleEnterLocally() bool {
 	if d.agentPickerActive() {
-		return false
+		return d.nameInput.Focused()
 	}
 	// An open dropdown always owns Enter (select / close).
 	if d.suggestionsActive || d.modelSuggestionActive {
@@ -2001,13 +2001,15 @@ func (d *NewDialog) validate() (string, focusTarget) {
 	return "", focusName // Valid
 }
 
-// DerivedName is the session name an empty local Name field gets on submit,
-// and the name the empty field previews: the base name of the folder (the
-// first path in multi-repo mode) after ~, $VARS and a relative path are
-// resolved the way the create resolves them, cut to MaxNameLength and made
-// unique against titleTaken (#2913). It is "" when the folder has no usable
-// base name (the create then generates one).
+// DerivedName is the default session name shown in the empty Name field
+// and used on submit. The compact picker uses the group name. The full form
+// uses the resolved folder name, or the first folder in multi-repo mode.
 func (d *NewDialog) DerivedName() string {
+	if d.agentPickerActive() {
+		if name := strings.TrimSpace(d.parentGroupName); name != "" {
+			return uniqueTitleWithin(name, MaxNameLength, d.titleTaken)
+		}
+	}
 	_, path, _ := d.GetValues()
 	if paths, ok := d.GetMultiRepoPaths(); ok {
 		path = ""
@@ -2296,10 +2298,7 @@ func (d *NewDialog) Update(msg tea.Msg) (*NewDialog, tea.Cmd) {
 		return d, nil
 	}
 	if d.agentPickerActive() {
-		if key, ok := msg.(tea.KeyMsg); ok {
-			d.updateAgentPicker(key.String())
-		}
-		return d, nil
+		return d, d.updateAgentPicker(msg)
 	}
 
 	var cmd tea.Cmd

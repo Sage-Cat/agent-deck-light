@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/asheshgoplani/agent-deck/internal/session"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -70,32 +71,58 @@ func (d *NewDialog) selectAgentChoice(index int) {
 	d.ClearError()
 }
 
-func (d *NewDialog) updateAgentPicker(key string) {
-	count := len(d.agentChoices)
-	switch key {
-	case "left", "up", "shift+tab":
-		d.selectAgentChoice((d.agentChoiceCursor + count - 1) % count)
-	case "right", "down", "tab":
-		d.selectAgentChoice((d.agentChoiceCursor + 1) % count)
+func (d *NewDialog) updateAgentPicker(msg tea.Msg) tea.Cmd {
+	if d.nameInput.Focused() {
+		if key, ok := msg.(tea.KeyMsg); ok && (key.Type == tea.KeyEnter || key.Type == tea.KeyTab) {
+			d.nameInput.Blur()
+			d.ClearError()
+			return nil
+		}
+		var cmd tea.Cmd
+		d.nameInput, cmd = d.nameInput.Update(msg)
+		return cmd
 	}
+	if key, ok := msg.(tea.KeyMsg); ok {
+		count := len(d.agentChoices)
+		switch key.String() {
+		case "shift+tab":
+			return d.nameInput.Focus()
+		case "left", "up":
+			d.selectAgentChoice((d.agentChoiceCursor + count - 1) % count)
+		case "right", "down", "tab":
+			d.selectAgentChoice((d.agentChoiceCursor + 1) % count)
+		}
+	}
+	return nil
 }
 
 func (d *NewDialog) viewAgentPicker() string {
 	width := d.effectiveDialogWidth()
 	innerWidth := max(1, width-8)
-	labels := make([]string, len(d.agentChoices))
-	missing := make([]bool, len(d.agentChoices))
-	for i, choice := range d.agentChoices {
-		labels[i] = truncateStr(sanitizeMatchForDisplay(choice.label), max(1, innerWidth-4))
-		missing[i] = !d.toolIsInstalled(d.presetCommands[choice.preset])
-	}
 	lines := []string{
 		lipgloss.NewStyle().Bold(true).Foreground(ColorCyan).Render("New Session"),
 		lipgloss.NewStyle().Foreground(ColorPurple).Render("in group: " + sanitizeMatchForDisplay(d.parentGroupName)),
 		"",
-		renderToolPillsMarked(labels, d.agentChoiceCursor, missing, "", innerWidth),
-		"",
-		lipgloss.NewStyle().Foreground(ColorComment).Render("←→ agent │ Enter create │ Esc cancel"),
+	}
+	hint := lipgloss.NewStyle().Foreground(ColorComment)
+	if d.nameInput.Focused() {
+		d.nameInput.Placeholder = sanitizeMatchForDisplay(d.DerivedName())
+		lines = append(lines, "Name: "+renderFieldBar(d.nameInput.View(), d.nameInput.Width),
+			"", hint.Render("Enter choose agent │ Esc cancel"))
+	} else {
+		labels := make([]string, len(d.agentChoices))
+		missing := make([]bool, len(d.agentChoices))
+		for i, choice := range d.agentChoices {
+			labels[i] = truncateStr(sanitizeMatchForDisplay(choice.label), max(1, innerWidth-4))
+			missing[i] = !d.toolIsInstalled(d.presetCommands[choice.preset])
+		}
+		name := strings.TrimSpace(d.nameInput.Value())
+		if name == "" {
+			name = d.DerivedName()
+		}
+		lines = append(lines, "Name: "+truncateStr(sanitizeMatchForDisplay(name), max(1, innerWidth-6)),
+			renderToolPillsMarked(labels, d.agentChoiceCursor, missing, "", innerWidth),
+			"", hint.Render("←→ agent │ Enter create │ Shift+Tab edit name │ Esc cancel"))
 	}
 	if d.validationErr != "" {
 		lines = append(lines, lipgloss.NewStyle().Foreground(ColorRed).Render(sanitizeMatchForDisplay(d.validationErr)))

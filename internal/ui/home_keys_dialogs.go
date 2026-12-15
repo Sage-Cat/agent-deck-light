@@ -198,8 +198,7 @@ func (h *Home) handleNewDialogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 
-		// ASK-110: an empty name is taken from the folder, the name the field
-		// previews (#2913: same resolution, uniqueness and length limit).
+		// Use the same default as the empty name field previews.
 		// Derived only once nothing below can refuse the submit, so a refused
 		// one leaves the field empty and the name follows a corrected path.
 		// Written back to the field so the create shows the name it used.
@@ -330,7 +329,7 @@ func (h *Home) handleNewDialogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			parentSessionID,
 			parentProjectPath,
 			tempID,
-			h.newDialog.agentPickerActive(),
+			h.newDialog.agentPickerActive() && typedName == "",
 		))
 
 	case msg.String() == "esc":
