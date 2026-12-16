@@ -34,10 +34,15 @@ func TestCodexResumeThroughConfiguredWrapper(t *testing.T) {
 		return
 	}
 
-	home := t.TempDir()
+	// Use TestMain's isolated HOME, which is also the tmux server's HOME
+	// for the default Codex case. Changing HOME here affects only this
+	// process and would leave the fixture pane with a different default.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	configDir := filepath.Join(home, ".config", "agent-deck")
 	wrapper := filepath.Join(home, "bin", "codex")
-	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Dir(configDir))
 	t.Setenv("PATH", filepath.Dir(wrapper)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for _, dir := range []string{configDir, filepath.Dir(wrapper)} {
@@ -151,16 +156,87 @@ while IFS= read -r line; do :; done
 				}
 				checkCodexWrapperLaunch(t, cwd, wrapper, codexHome, id)
 			}
+			// The old process must still hold the real rollout open when the
+			// fresh restart clears its binding but has not stopped the pane.
+			readyPath := filepath.Join(cwd, ".codex-ready")
+			if err := os.Remove(readyPath); err != nil {
+				t.Fatal(err)
+			}
+			if err := inst.tmuxSession.SendKeysAndEnter("turn before fresh restart"); err != nil {
+				t.Fatalf("send turn before fresh restart: %v", err)
+			}
+			waitForCodexWrapperFile(t, readyPath)
+			if got, _, err := inst.queryCodexSessionFromProcessFiles(nil); err != nil || got != id {
+				t.Fatalf("old pane probe = %q, %v, want %q", got, err, id)
+			}
+
+			previousBindingCleared := restartFreshBindingCleared
+			restartFreshBindingCleared = func(current *Instance) {
+				current.updateCodexSession(nil, true)
+				if current.CodexSessionID != "" {
+					t.Errorf("old pane rebound discarded ID %q during fresh restart", current.CodexSessionID)
+				}
+				current.UpdateHookStatus(&HookStatus{
+					Status: "waiting", SessionID: id, Event: "agent-turn-complete", UpdatedAt: time.Now(),
+				})
+				if current.CodexSessionID != "" {
+					t.Errorf("old hook rebound discarded ID %q during fresh restart", current.CodexSessionID)
+				}
+			}
+			t.Cleanup(func() { restartFreshBindingCleared = previousBindingCleared })
 			if err := inst.RestartFresh(); err != nil {
 				t.Fatalf("restart fresh: %v", err)
 			}
 			checkCodexWrapperLaunch(t, cwd, wrapper, codexHome, "")
 			codexDetections.Wait()
+			instances, _, err := storage.LoadWithGroups()
+			if err != nil || len(instances) != 1 {
+				t.Fatalf("reload fresh fixture: %v (%d instances)", err, len(instances))
+			}
+			if got := instances[0].CodexSessionID; got != "" {
+				t.Fatalf("discarded binding survived fresh restart: %q", got)
+			}
 			inst.CodexSessionID = generateUUID()
 			if command := inst.buildCodexCommand(inst.Command); inst.CodexSessionID != "" || strings.Contains(command, " resume ") {
 				t.Fatalf("missing rollout left binding %q in command %q", inst.CodexSessionID, command)
 			}
 		})
+	}
+}
+
+func TestManagedCodexBootstrapIgnoresForeignRollout(t *testing.T) {
+	skipIfNoTmuxBinary(t)
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	cwd := t.TempDir()
+	inst := NewInstanceWithTool("managed-codex-bootstrap", cwd, "codex")
+	inst.Command = "codex"
+	inst.tmuxSession.RunCommandAsInitialProcess = true
+	// The managed pane has not opened its rollout. A sibling can create an
+	// otherwise valid user rollout in the same directory during that window.
+	if err := inst.tmuxSession.Start("sleep 30"); err != nil {
+		t.Fatalf("start fixture pane: %v", err)
+	}
+	t.Cleanup(func() { _ = inst.tmuxSession.KillAndWait() })
+	storage, err := NewStorageWithProfile("_test-codex-foreign-rollout")
+	if err != nil {
+		t.Fatalf("open fixture storage: %v", err)
+	}
+	defer storage.Close()
+	inst = persistAndReload(t, storage, inst, StatusWaiting)
+	inst.CodexStartedAt = time.Now().Add(-time.Second).UnixMilli()
+	foreign := generateUUID()
+	writeRollout(t, codexHome, foreign, cwd, "", "", time.Now())
+	inst.updateCodexSession(nil, true)
+	if got := inst.CodexSessionID; got != "" {
+		t.Fatalf("bound foreign rollout %q, expected no owned rollout", got)
+	}
+	instances, _, err := storage.LoadWithGroups()
+	if err != nil || len(instances) != 1 {
+		t.Fatalf("reload fixture: %v (%d instances)", err, len(instances))
+	}
+	if got := instances[0].CodexSessionID; got != "" {
+		t.Fatalf("persisted foreign rollout %q, expected no owned rollout", got)
 	}
 }
 
@@ -187,8 +263,11 @@ func checkCodexWrapperLaunch(t *testing.T, cwd, wrapper, home, id string) {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
-	if len(args) < 2 || args[0] != wrapper || args[1] != home {
-		t.Fatalf("wrapper launch = %q, want executable %q and home %q", args, wrapper, home)
+	if len(args) < 2 {
+		t.Fatalf("wrapper launch reported %d fields, want executable and home", len(args))
+	}
+	if args[0] != wrapper || args[1] != home {
+		t.Fatalf("wrapper = %q, home = %q; want %q and %q", args[0], args[1], wrapper, home)
 	}
 	if id == "" {
 		if slices.Contains(args[2:], "resume") {

@@ -72,7 +72,7 @@ func TestCodexPanePersistsPreviouslyDetectedBinding(t *testing.T) {
 	detectedAt := time.Now()
 	inst.CodexSessionID = id
 	inst.CodexDetectedAt = detectedAt
-	inst.bindCodexSessionFromPane(id)
+	inst.bindDetectedCodexSession(id)
 
 	checkStoredCodexBinding(t, storage, id)
 	if !inst.CodexDetectedAt.Equal(detectedAt) {
@@ -125,6 +125,32 @@ func TestCodexBindingClearSurvivesReload(t *testing.T) {
 			checkStoredCodexBinding(t, storage, "")
 		})
 	}
+}
+
+func TestCodexStaleRestartPreservesNewerStoredBinding(t *testing.T) {
+	storage, err := NewStorageWithProfile("_test-codex-stale-restart")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+
+	inst := NewInstanceWithTool("codex-stale-restart", t.TempDir(), "codex")
+	inst.CodexSessionID = generateUUID()
+	inst.CodexDetectedAt = time.Now()
+	stale := persistAndReload(t, storage, inst, StatusWaiting)
+	latest, _, err := storage.LoadWithGroups()
+	if err != nil || len(latest) != 1 {
+		t.Fatalf("load another instance view: %v", err)
+	}
+
+	newID := generateUUID()
+	if err := latest[0].bindCodexSessionFromHook(newID, "SessionStart"); err != nil {
+		t.Fatal(err)
+	}
+	if command := stale.buildCodexCommand(stale.Command); strings.Contains(command, " resume ") {
+		t.Fatalf("missing old rollout produced resume command %q", command)
+	}
+	checkStoredCodexBinding(t, storage, newID)
 }
 
 func checkStoredCodexBinding(t *testing.T, storage *Storage, want string) {
