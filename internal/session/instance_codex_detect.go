@@ -1005,8 +1005,11 @@ func (i *Instance) updateCodexSession(excludeIDs map[string]bool, forceProbe boo
 }
 
 func (i *Instance) hasManagedLocalCodexPane() bool {
+	// An instance loaded or started by Agent Deck must wait for its own
+	// evidence, even if tmux has already removed the pane. Detached discoveries
+	// keep the legacy project-scoped fallback.
 	return i.CodexRolloutIsResolvableLocally() && i.tmuxSession != nil &&
-		(i.restartDB.Load() != nil || i.tmuxSession.Exists())
+		(i.restartDB.Load() != nil || i.spawnGen.Load() != 0)
 }
 
 // syncCodexSessionFromTmux reads the binding from the instance's own pane.
