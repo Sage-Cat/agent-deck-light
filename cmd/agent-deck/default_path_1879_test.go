@@ -10,18 +10,8 @@ import (
 	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
-// Issue #1879: with a group whose default_path is unset, `launch`/`add` must
-// still reach the global config default_path. Before the fix,
-// GroupTree.DefaultPathForGroup returned the most-recently-accessed session's
-// project path for such a group, and both call sites treated that derived value
-// as an explicit per-group override — so the global default_path was
-// unreachable for any group that had ever hosted a session.
-//
-// Documented chain (`launch --help`): explicit arg → group default_path →
-// global config default_path → cwd. The most-recent-session heuristic is kept,
-// but demoted to after the global default_path.
-//
-// Reuses the env isolation helpers from add_test.go.
+// A group home replaces the former recent-session guess for creation. Keep
+// the distinction between configured and derived paths in group inspection.
 
 // seedGroupWithSession stores a group with an EMPTY default_path plus one
 // session sitting in sessionPath, mimicking the issue's repro state.
@@ -71,10 +61,7 @@ func addedSessionPathByTitle(t *testing.T, profile, title string) string {
 	return ""
 }
 
-// TestResolveLaunchPathEmptyGroupDefaultReachesGlobalDefaultPath is the direct
-// #1879 repro for `launch`: an existing session in the group must not shadow the
-// configured global default_path.
-func TestResolveLaunchPathEmptyGroupDefaultReachesGlobalDefaultPath(t *testing.T) {
+func TestResolveLaunchPathPrefersGroupHomeOverRecentAndGlobalPaths(t *testing.T) {
 	home, _, profile := setupAddDefaultPathTest(t)
 	globalDefault := filepath.Join(home, "global-home")
 	otherProject := filepath.Join(home, "some-other-project")
@@ -86,33 +73,35 @@ func TestResolveLaunchPathEmptyGroupDefaultReachesGlobalDefaultPath(t *testing.T
 	writeAddUserConfig(t, home, `default_path = "`+globalDefault+`"`+"\n")
 	seedGroupWithSession(t, profile, "MyGroup", "my-group", otherProject)
 
-	got, err := resolveLaunchPath("", "my-group", profile)
+	location, err := resolveLaunchPath("", "my-group", profile, false)
 	if err != nil {
 		t.Fatalf("resolveLaunchPath: %v", err)
 	}
-	if got != globalDefault {
-		t.Fatalf("issue #1879: pathless launch into a group with an empty default_path resolved to %q, "+
-			"want the global config default_path %q", got, globalDefault)
+	want := filepath.Join(home, "agent-deck", "groups", "my-group")
+	if location.path != want {
+		t.Fatalf("pathless launch resolved to %q, want group home %q", location.path, want)
+	}
+	if _, err := os.Lstat(want); !os.IsNotExist(err) {
+		t.Fatalf("resolving the path created the group home: %v", err)
 	}
 }
 
-// TestResolveLaunchPathRecentSessionStillUsedWithoutGlobalDefault pins that the
-// heuristic survives — it is demoted below the global default_path, not deleted.
-func TestResolveLaunchPathRecentSessionStillUsedWithoutGlobalDefault(t *testing.T) {
+func TestResolveLaunchPathForWorktreeSkipsGroupHome(t *testing.T) {
 	home, cwd, profile := setupAddDefaultPathTest(t)
-	otherProject := filepath.Join(home, "some-other-project")
-	if err := os.MkdirAll(otherProject, 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", otherProject, err)
-	}
-	seedGroupWithSession(t, profile, "MyGroup", "my-group", otherProject)
+	seedGroupWithSession(t, profile, "MyGroup", "my-group", t.TempDir())
 
-	got, err := resolveLaunchPath("", "my-group", profile)
+	location, err := resolveLaunchPath("", "my-group", profile, true)
 	if err != nil {
 		t.Fatalf("resolveLaunchPath: %v", err)
 	}
-	if got != otherProject {
-		t.Fatalf("with no global default_path configured, pathless launch resolved to %q, "+
-			"want the group's most-recent-session path %q (cwd is %q)", got, otherProject, cwd)
+	if location.path != cwd {
+		t.Fatalf("worktree source = %q, want cwd %q", location.path, cwd)
+	}
+	if err := location.ensureGroupHome(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, "agent-deck")); !os.IsNotExist(err) {
+		t.Fatalf("worktree path resolution created a group home: %v", err)
 	}
 }
 
@@ -148,34 +137,49 @@ func TestResolveLaunchPathExplicitGroupDefaultStillWins(t *testing.T) {
 		t.Fatalf("Close storage: %v", err)
 	}
 
-	got, err := resolveLaunchPath("", "my-group", profile)
+	location, err := resolveLaunchPath("", "my-group", profile, false)
 	if err != nil {
 		t.Fatalf("resolveLaunchPath: %v", err)
 	}
-	if got != groupDefault {
-		t.Fatalf("pathless launch resolved to %q, want the explicit group default_path %q", got, groupDefault)
+	if location.path != groupDefault {
+		t.Fatalf("pathless launch resolved to %q, want the explicit group default_path %q", location.path, groupDefault)
 	}
 }
 
-// TestHandleAddEmptyGroupDefaultReachesGlobalDefaultPath is the same repro for
-// `add`, which carries its own copy of the chain in handleAdd.
-func TestHandleAddEmptyGroupDefaultReachesGlobalDefaultPath(t *testing.T) {
+func TestHandleAddCreatesGroupHome(t *testing.T) {
 	home, _, profile := setupAddDefaultPathTest(t)
 	globalDefault := filepath.Join(home, "global-home")
-	otherProject := filepath.Join(home, "some-other-project")
-	for _, dir := range []string{globalDefault, otherProject} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatalf("mkdir %s: %v", dir, err)
-		}
+	if err := os.Mkdir(globalDefault, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	writeAddUserConfig(t, home, `default_path = "`+globalDefault+`"`+"\n")
-	seedGroupWithSession(t, profile, "MyGroup", "my-group", otherProject)
+	seedGroupWithSession(t, profile, "MyGroup", "my-group", t.TempDir())
 
-	handleAdd(profile, []string{"--group", "my-group", "--no-parent", "--title", "pathless", "--quiet"})
-
-	if got := addedSessionPathByTitle(t, profile, "pathless"); got != globalDefault {
-		t.Fatalf("issue #1879: pathless add into a group with an empty default_path landed in %q, "+
-			"want the global config default_path %q", got, globalDefault)
+	want := filepath.Join(home, "agent-deck", "groups", "my-group")
+	for _, title := range []string{"first", "second"} {
+		handleAdd(profile, []string{"--group", "my-group", "--no-parent", "--title", title, "--quiet"})
+		if got := addedSessionPathByTitle(t, profile, title); got != want {
+			t.Fatalf("pathless add resolved to %q, want group home %q", got, want)
+		}
+		info, err := os.Stat(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o700 {
+			t.Fatalf("group home mode = %v, want 0700", info.Mode().Perm())
+		}
+	}
+	storage, err := session.NewStorageWithProfile(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	instances, groups, err := storage.LoadWithGroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path, explicit := session.NewGroupTreeWithGroups(instances, groups).ExplicitDefaultPathForGroup("my-group"); explicit {
+		t.Fatalf("automatic home was saved as default_path %q", path)
 	}
 }
 
@@ -239,20 +243,24 @@ func TestDescribeGroupDefaultPathDistinguishesDerivedFromExplicit(t *testing.T) 
 	})
 }
 
-// TestHandleAddRecentSessionStillUsedWithoutGlobalDefault mirrors the launch
-// case: without a global default_path the heuristic remains the answer.
-func TestHandleAddRecentSessionStillUsedWithoutGlobalDefault(t *testing.T) {
-	home, _, profile := setupAddDefaultPathTest(t)
-	otherProject := filepath.Join(home, "some-other-project")
-	if err := os.MkdirAll(otherProject, 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", otherProject, err)
-	}
-	seedGroupWithSession(t, profile, "MyGroup", "my-group", otherProject)
-
-	handleAdd(profile, []string{"--group", "my-group", "--no-parent", "--title", "pathless", "--quiet"})
-
-	if got := addedSessionPathByTitle(t, profile, "pathless"); got != otherProject {
-		t.Fatalf("with no global default_path configured, pathless add landed in %q, "+
-			"want the group's most-recent-session path %q", got, otherProject)
+func TestHandleAddWithExplicitPathOrSSHSkipsGroupHome(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{name: "explicit cwd", args: []string{"."}},
+		{name: "remote path", args: []string{"--ssh", "test-host", "--remote-path", "/srv/project"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home, cwd, profile := setupAddDefaultPathTest(t)
+			seedGroupWithSession(t, profile, "MyGroup", "my-group", t.TempDir())
+			handleAdd(profile, append([]string{"--group", "my-group", "--no-parent", "--title", "explicit", "--quiet"}, tt.args...))
+			if got := addedSessionPathByTitle(t, profile, "explicit"); got != cwd {
+				t.Fatalf("session project path = %q, want %q", got, cwd)
+			}
+			if _, err := os.Lstat(filepath.Join(home, "agent-deck")); !os.IsNotExist(err) {
+				t.Fatalf("add created a local group home: %v", err)
+			}
+		})
 	}
 }

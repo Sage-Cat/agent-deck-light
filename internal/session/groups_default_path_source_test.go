@@ -35,8 +35,7 @@ func TestExplicitDefaultPathForGroupIgnoresRecentSessionHeuristic(t *testing.T) 
 		t.Fatalf("RecentSessionPathForGroup(\"dev\") = %q, want %q", got, "/home/user/project-a")
 	}
 
-	// The conflated accessor keeps its old behavior — the TUI new-session
-	// dialog still prefills from the heuristic.
+	// The path suggestion still uses the recent-session heuristic.
 	if got := tree.DefaultPathForGroup("dev"); got != "/home/user/project-a" {
 		t.Fatalf("DefaultPathForGroup(\"dev\") = %q, want the derived %q (unchanged behavior)",
 			got, "/home/user/project-a")

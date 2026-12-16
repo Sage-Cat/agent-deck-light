@@ -46,7 +46,7 @@ func TestCreateSession_AccountRefusalLeavesNoWorktree(t *testing.T) {
 	msg := h.createSessionInGroupWithWorktreeAndOptions(
 		"refused", repo, "claude", "claude", "test",
 		wt, repo, "feature",
-		false, false, nil, nil, "", "", "", false, nil, "", "", "", false,
+		false, false, nil, nil, "", "", "", false, nil, "", "", "", false, false,
 	)().(sessionCreatedMsg)
 	if msg.err == nil {
 		t.Fatal("want a refusal on a host with no login")

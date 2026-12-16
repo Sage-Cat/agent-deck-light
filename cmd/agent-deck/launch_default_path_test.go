@@ -8,10 +8,8 @@ import (
 	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
-// Tests for resolveLaunchPath — `launch` must mirror `add`'s default-path
-// resolution chain (#1303): explicit arg → group default_path → global config
-// default_path → cwd. An explicit "." must keep meaning cwd even when
-// defaults are configured.
+// Tests for resolveLaunchPath — explicit paths, group settings and standalone
+// defaults use the same order as add.
 //
 // Reuses the env isolation helpers from add_test.go (setupAddDefaultPathTest,
 // writeAddUserConfig) so both commands are tested against the same harness.
@@ -50,12 +48,12 @@ func TestResolveLaunchPathExplicitDotStaysCwd(t *testing.T) {
 	writeAddUserConfig(t, home, `default_path = "`+globalDefault+`"`+"\n")
 	seedGroupWithDefaultPath(t, profile, "Work", "work", groupDefault)
 
-	got, err := resolveLaunchPath(".", "work", profile)
+	location, err := resolveLaunchPath(".", "work", profile, false)
 	if err != nil {
 		t.Fatalf("resolveLaunchPath: %v", err)
 	}
-	if got != cwd {
-		t.Fatalf(`explicit "." resolved to %q, want cwd %q`, got, cwd)
+	if location.path != cwd {
+		t.Fatalf(`explicit "." resolved to %q, want cwd %q`, location.path, cwd)
 	}
 }
 
@@ -72,12 +70,12 @@ func TestResolveLaunchPathExplicitPathIgnoresDefaults(t *testing.T) {
 	writeAddUserConfig(t, home, `default_path = "`+globalDefault+`"`+"\n")
 	seedGroupWithDefaultPath(t, profile, "Work", "work", groupDefault)
 
-	got, err := resolveLaunchPath(explicitPath, "work", profile)
+	location, err := resolveLaunchPath(explicitPath, "work", profile, false)
 	if err != nil {
 		t.Fatalf("resolveLaunchPath: %v", err)
 	}
-	if got != explicitPath {
-		t.Fatalf("explicit path resolved to %q, want %q", got, explicitPath)
+	if location.path != explicitPath {
+		t.Fatalf("explicit path resolved to %q, want %q", location.path, explicitPath)
 	}
 }
 
@@ -97,59 +95,40 @@ func TestResolveLaunchPathGroupDefaultPrecedesGlobal(t *testing.T) {
 	writeAddUserConfig(t, home, `default_path = "`+globalDefault+`"`+"\n")
 	seedGroupWithDefaultPath(t, profile, "Work", "work", groupDefault)
 
-	got, err := resolveLaunchPath("", "Work", profile)
+	location, err := resolveLaunchPath("", "Work", profile, false)
 	if err != nil {
 		t.Fatalf("resolveLaunchPath: %v", err)
 	}
-	if got != groupDefault {
-		t.Fatalf("pathless launch resolved to %q, want group default_path %q", got, groupDefault)
+	if location.path != groupDefault {
+		t.Fatalf("pathless launch resolved to %q, want group default_path %q", location.path, groupDefault)
 	}
 }
 
-// TestResolveLaunchPathFallsBackToGlobalDefaultPath pins the second chain
-// link: with no group default available the global config default_path wins,
-// whether the group selector is absent or names a group without a default.
-func TestResolveLaunchPathFallsBackToGlobalDefaultPath(t *testing.T) {
-	tests := []struct {
-		name          string
-		groupSelector string
-		seedGroup     bool
-	}{
-		{name: "no group selector", groupSelector: ""},
-		{name: "group without default_path", groupSelector: "work", seedGroup: true},
+func TestResolveLaunchPathWithoutGroupUsesGlobalDefault(t *testing.T) {
+	home, _, profile := setupAddDefaultPathTest(t)
+	globalDefault := filepath.Join(home, "global-home")
+	if err := os.Mkdir(globalDefault, 0o700); err != nil {
+		t.Fatal(err)
 	}
+	writeAddUserConfig(t, home, `default_path = "`+globalDefault+`"`+"\n")
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			home, _, profile := setupAddDefaultPathTest(t)
-			globalDefault := filepath.Join(home, "global-home")
-			if err := os.MkdirAll(globalDefault, 0o755); err != nil {
-				t.Fatalf("mkdir %s: %v", globalDefault, err)
-			}
-			writeAddUserConfig(t, home, `default_path = "`+globalDefault+`"`+"\n")
-			if tt.seedGroup {
-				seedGroupWithDefaultPath(t, profile, "Work", "work", "")
-			}
-
-			got, err := resolveLaunchPath("", tt.groupSelector, profile)
-			if err != nil {
-				t.Fatalf("resolveLaunchPath: %v", err)
-			}
-			if got != globalDefault {
-				t.Fatalf("pathless launch resolved to %q, want global default_path %q", got, globalDefault)
-			}
-		})
+	location, err := resolveLaunchPath("", "", profile, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if location.path != globalDefault {
+		t.Fatalf("pathless launch resolved to %q, want global default_path %q", location.path, globalDefault)
 	}
 }
 
 func TestResolveLaunchPathFallsBackToCwd(t *testing.T) {
 	_, cwd, profile := setupAddDefaultPathTest(t)
 
-	got, err := resolveLaunchPath("", "", profile)
+	location, err := resolveLaunchPath("", "", profile, false)
 	if err != nil {
 		t.Fatalf("resolveLaunchPath: %v", err)
 	}
-	if got != cwd {
-		t.Fatalf("pathless launch resolved to %q, want cwd %q", got, cwd)
+	if location.path != cwd {
+		t.Fatalf("pathless launch resolved to %q, want cwd %q", location.path, cwd)
 	}
 }

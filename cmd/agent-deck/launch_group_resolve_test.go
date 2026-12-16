@@ -90,11 +90,28 @@ func launchedSessionGroup(t *testing.T, home, title string) string {
 }
 
 func TestLaunch_GroupUniqueNestedNameResolvesLikeAdd(t *testing.T) {
-	home, project := setupLaunchGroupResolveTest(t)
+	home, _ := setupLaunchGroupResolveTest(t)
 
-	stdout, stderr, code := runAgentDeck(t, home, "launch", project, "-c", "shell", "-t", "l1", "-g", "backend", "--no-parent", "--no-wait")
+	stdout, stderr, code := runAgentDeck(t, home, "launch", "-c", "shell", "-t", "l1", "-g", "backend", "--no-parent", "--no-wait", "--json")
 	if code != 0 {
 		t.Fatalf("launch -g backend: exit=%d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	var result struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatalf("parse launch output: %v", err)
+	}
+	want := filepath.Join(home, "agent-deck", "groups", "platform", "backend")
+	if result.Path != want {
+		t.Fatalf("launch -g backend started in %q, want %q", result.Path, want)
+	}
+	info, err := os.Stat(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("group home mode = %v, want 0700", info.Mode().Perm())
 	}
 	if got := launchedSessionGroup(t, home, "l1"); got != "platform/backend" {
 		t.Fatalf("launch -g backend landed in %q, want platform/backend", got)
