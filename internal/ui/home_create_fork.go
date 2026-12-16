@@ -57,7 +57,7 @@ func (h *Home) createSessionInGroupWithWorktreeAndOptions(
 	additionalPaths []string,
 	parentSessionID, parentProjectPath string,
 	tempID string,
-	autoName bool,
+	autoName, groupHome bool,
 ) tea.Cmd {
 	// Resolved here, on the UI goroutine, so the create path hands the account
 	// resolver the same parent conductor the dialog validated with.
@@ -81,6 +81,14 @@ func (h *Home) createSessionInGroupWithWorktreeAndOptions(
 		resolvedAccount, accErr := resolveCreateAccount(claudeAccount, tool, command, sandboxEnabled, effectiveCreateGroup(groupPath, path, worktreePath, worktreeRepoRoot, worktreeBranch, multiRepoEnabled), accountParent)
 		if accErr != nil {
 			return sessionCreatedMsg{err: accErr, tempID: tempID}
+		}
+
+		if groupHome {
+			var err error
+			path, err = session.EnsureGroupHome(groupPath)
+			if err != nil {
+				return sessionCreatedMsg{err: err, tempID: tempID}
+			}
 		}
 
 		var worktreeBackend vcs.Backend
@@ -732,6 +740,7 @@ func (h *Home) quickCreateSession() tea.Cmd {
 	}
 
 	projectPath := ""
+	groupHome := false
 	tool := ""
 	command := ""
 	var toolOptionsJSON json.RawMessage
@@ -749,10 +758,12 @@ func (h *Home) quickCreateSession() tea.Cmd {
 			geminiYoloMode = true
 		}
 	} else {
-		// Cursor on a group header: use group defaults + most recent session
-		projectPath = h.getDefaultPathForGroup(groupPath)
-		if projectPath == "" {
-			projectPath = h.mostRecentPathInGroup(groupPath)
+		// Inherit tool settings from the most recent session while using the
+		// group's launch path for the new session.
+		var err error
+		projectPath, groupHome, err = h.groupTree.NewSessionPathForGroup(groupPath)
+		if err != nil {
+			return func() tea.Msg { return sessionCreatedMsg{err: err} }
 		}
 
 		h.instancesMu.RLock()
@@ -819,6 +830,7 @@ func (h *Home) quickCreateSession() tea.Cmd {
 		"", "", // no parent
 		"",   // no placeholder
 		true, // quick-create → auto-named handle
+		groupHome,
 	)
 }
 
@@ -957,6 +969,7 @@ func (h *Home) quickCreateSessionAt(projectPath string) tea.Cmd {
 		"", "",
 		"",
 		true, // quick-create → auto-named handle
+		false,
 	)
 }
 
@@ -1003,26 +1016,6 @@ func (h *Home) activeConductorSessions() []*session.Instance {
 		}
 	}
 	return out
-}
-
-// mostRecentPathInGroup returns the project path of the most recently created
-// session in the given group, or empty string if no sessions exist.
-func (h *Home) mostRecentPathInGroup(groupPath string) string {
-	h.instancesMu.RLock()
-	defer h.instancesMu.RUnlock()
-
-	var mostRecent *session.Instance
-	for _, inst := range h.instances {
-		if inst.GroupPath == groupPath && inst.ProjectPath != "" {
-			if mostRecent == nil || inst.CreatedAt.After(mostRecent.CreatedAt) {
-				mostRecent = inst
-			}
-		}
-	}
-	if mostRecent != nil {
-		return mostRecent.ProjectPath
-	}
-	return ""
 }
 
 // forkSessionWithDialog opens the fork dialog to customize title and group

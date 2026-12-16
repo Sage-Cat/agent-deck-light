@@ -178,8 +178,10 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 		fmt.Println("Combines: add + session start + session send")
 		fmt.Println()
 		fmt.Println("Arguments:")
-		fmt.Println("  [path]    Project directory (default: group default_path, then global default_path,")
-		fmt.Println("            then the group's most recent session path, then current directory)")
+		fmt.Println("  [path]    Project directory. With a group, defaults to its default_path or")
+		fmt.Println("            ~/agent-deck/groups/<group> when default_path is unset.")
+		fmt.Println("            Without a group, uses global default_path or the current directory.")
+		fmt.Println("            Worktree creation uses a configured directory or the current directory.")
 		fmt.Println()
 		fmt.Println("Options:")
 		fs.PrintDefaults()
@@ -252,12 +254,20 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 		sessionGroup = resolvedGroup
 	}
 
-	// Resolve path
-	path, err := resolveLaunchPath(strings.Trim(fs.Arg(0), "'\""), sessionGroup, profile)
+	// Resolve worktree flags
+	wtBranch := *worktreeBranch
+	if *worktreeBranchLong != "" {
+		wtBranch = *worktreeBranchLong
+	}
+	createNewBranch := *newBranch || *newBranchLong
+
+	location, err := resolveLaunchPath(strings.Trim(fs.Arg(0), "'\""), sessionGroup, profile, wtBranch != "")
 	if err != nil {
 		out.Error(fmt.Sprintf("failed to resolve path: %v", err), ErrCodeInvalidOperation)
 		exitCLI(1)
 	}
+
+	path := location.path
 
 	// Merge flags
 	sessionTitle := mergeFlags(*title, *titleShort)
@@ -295,13 +305,6 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 	if *noAssertDone {
 		assertDoneOn = false
 	}
-
-	// Resolve worktree flags
-	wtBranch := *worktreeBranch
-	if *worktreeBranchLong != "" {
-		wtBranch = *worktreeBranchLong
-	}
-	createNewBranch := *newBranch || *newBranchLong
 
 	if err := validateCreationOptions(firstNonEmpty(sessionCommandTool, detectTool(sessionCommandInput)), selectedAccount, *modelID, *effort, *yoloMode, *autoMode, claudeFlags, mcpFlags, pluginFlags, channelFlags, extraArgFlags); err != nil {
 		NewCLIOutput(*jsonOutput, false).Error(err.Error(), ErrCodeInvalidOperation)
@@ -377,6 +380,10 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 		exitCLI(1)
 	}
 	if err := validatePrimaryCreationPath(path, validatedAdditionalPaths); err != nil {
+		out.Error(err.Error(), ErrCodeInvalidOperation)
+		exitCLI(1)
+	}
+	if err := location.ensureGroupHome(); err != nil {
 		out.Error(err.Error(), ErrCodeInvalidOperation)
 		exitCLI(1)
 	}
@@ -1148,46 +1155,26 @@ func derivedLaunchGroup(profile, derived string) string {
 	return derivedGroupPath(session.NewGroupTreeWithGroups(instances, groups), derived)
 }
 
-// resolveLaunchPath resolves the project path for `agent-deck launch`.
-//
-// An explicit path argument always wins — including ".", which keeps its
-// "right here" meaning (resolved like add's positional arg). When no path is
-// given, the resolution chain matches `add` (#1303): the target group's
-// default_path first, then the global config default_path, then cwd.
-//
-// #1879: only an *explicitly configured* group default_path short-circuits the
-// chain. The group's most-recently-accessed session path is a derived guess and
-// is applied after the global config default_path, not instead of it.
-func resolveLaunchPath(rawPathArg, groupSelector, profile string) (string, error) {
-	if rawPathArg != "" {
-		return resolveAddPath(rawPathArg)
+// resolveLaunchPath applies the same local directory defaults as add.
+func resolveLaunchPath(rawPathArg, groupSelector, profile string, worktreeSource bool) (sessionCreationPath, error) {
+	groupSelector = strings.TrimSpace(groupSelector)
+	if rawPathArg != "" || groupSelector == "" {
+		return resolveLocalCreationPath(rawPathArg, "", nil, worktreeSource)
 	}
 
-	var recentSessionPath string
-	if grp := strings.TrimSpace(groupSelector); grp != "" {
-		if storage, instances, groups, err := loadSessionData(profile); err == nil {
-			groupTree := session.NewGroupTreeWithGroups(instances, groups)
-			resolvedGroup, _ := resolveGroupPathForAdd(groupTree, grp)
-			explicitPath, hasExplicit := groupTree.ExplicitDefaultPathForGroup(resolvedGroup)
-			recentSessionPath = groupTree.RecentSessionPathForGroup(resolvedGroup)
-			_ = storage.Close()
-			if hasExplicit {
-				return explicitPath, nil
-			}
-		}
+	instances, groups, err := readCreationRegistry(profile)
+	if err != nil {
+		return sessionCreationPath{}, err
 	}
-
-	if userCfg, err := session.LoadUserConfig(); err == nil {
-		if path := resolveConfiguredDefaultPath(userCfg.DefaultPath); path != "" {
-			return path, nil
-		}
+	groupTree := session.NewGroupTreeWithGroups(instances, groups)
+	if cfg, cfgErr := session.LoadUserConfig(); cfgErr == nil && cfg != nil {
+		session.ReconcileDeclarativeGroups(groupTree, cfg)
 	}
-
-	if recentSessionPath != "" {
-		return recentSessionPath, nil
+	groupPath, err := resolveGroupPathForAdd(groupTree, groupSelector)
+	if err != nil {
+		return sessionCreationPath{}, err
 	}
-
-	return os.Getwd()
+	return resolveLocalCreationPath("", groupPath, groupTree, worktreeSource)
 }
 
 // addLaunchStateJSON surfaces the session state as committed by the

@@ -2185,12 +2185,8 @@ func (t *GroupTree) RecentSessionPathForGroup(groupPath string) string {
 	return resolveGroupDefaultPath(mostRecentPathForSessions(group.Sessions))
 }
 
-// DefaultPathForGroup returns the effective default path for creating new sessions
-// in the group: explicit configured default_path first, then most recent session path.
-//
-// The two sources are indistinguishable in the return value, which is fine for
-// UI prefill (the TUI new-session dialog) but wrong for the CLI resolution
-// chain — see ExplicitDefaultPathForGroup / RecentSessionPathForGroup.
+// DefaultPathForGroup returns a path suggestion: the explicit default_path or
+// the most recent session's path. NewSessionPathForGroup selects launch defaults.
 func (t *GroupTree) DefaultPathForGroup(groupPath string) string {
 	if explicit, ok := t.ExplicitDefaultPathForGroup(groupPath); ok {
 		return explicit

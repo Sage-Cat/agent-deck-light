@@ -194,6 +194,7 @@ type NewDialog struct {
 	pathSuggestionCursor  int      // tracks selected entry in dropdown (0 = "Type custom", 1.. = suggestions).
 	suggestionNavigated   bool     // tracks if user explicitly navigated suggestions.
 	pathSoftSelected      bool     // true when path text is "soft selected" (ready to replace on type).
+	groupHomeInput        string   // untouched automatic group home as displayed in the path field
 	suggestionsActive     bool     // true when arrow-key focus is inside the suggestions dropdown.
 	suggestionsHidden     bool     // true when the dropdown is explicitly dismissed (e.g. after Enter).
 	modelSuggestions      []string // filtered model ID suggestions shown while editing modelInput.
@@ -401,6 +402,7 @@ func isBareFieldLabel(line string) bool {
 type dialogSnapshot struct {
 	name               string
 	path               string
+	groupHomeInput     string
 	commandCursor      int
 	commandInput       string
 	modelInput         string
@@ -572,6 +574,7 @@ func NewNewDialog() *NewDialog {
 // conductors is the list of active conductor sessions available as parent options.
 func (d *NewDialog) ShowInGroup(groupPath, groupName, defaultPath string, conductors []*session.Instance, suggestedParentID string) {
 	d.agentChoices = nil
+	d.groupHomeInput = ""
 	d.restoreLocalPresets()
 	d.remoteTarget = false
 	d.moreOptions = false
@@ -809,6 +812,15 @@ func (d *NewDialog) SetSize(width, height int) {
 	}
 }
 
+func (d *NewDialog) usesGroupHome() bool {
+	return d.groupHomeInput != "" && d.pathInput.Value() == d.groupHomeInput
+}
+
+func (d *NewDialog) setEnteredPath(path string) {
+	d.groupHomeInput = ""
+	d.pathInput.SetValue(path)
+}
+
 // SetPath replaces the pre-filled project path of an open dialog, keeping the
 // cursor at the end and the soft-select a pre-fill gets.
 func (d *NewDialog) SetPath(path string) {
@@ -818,7 +830,7 @@ func (d *NewDialog) SetPath(path string) {
 	if !d.remoteTarget {
 		path = tildePath(path) // shown with ~ (ASK-211); GetValues expands it
 	}
-	d.pathInput.SetValue(path)
+	d.setEnteredPath(path)
 	d.pathInput.CursorEnd()
 	d.pathSoftSelected = true
 }
@@ -861,7 +873,7 @@ func (d *NewDialog) ApplyHighlightedSuggestion() {
 	if d.suggestionsActive && d.pathSuggestionCursor > 0 {
 		suggestionIdx := d.pathSuggestionCursor - 1
 		if suggestionIdx < len(d.pathSuggestions) {
-			d.pathInput.SetValue(d.pathSuggestions[suggestionIdx])
+			d.setEnteredPath(d.pathSuggestions[suggestionIdx])
 			d.pathInput.SetCursor(len(d.pathInput.Value()))
 		}
 		d.suggestionNavigated = true
@@ -1023,6 +1035,7 @@ func (d *NewDialog) saveSnapshot() *dialogSnapshot {
 	return &dialogSnapshot{
 		name:               d.nameInput.Value(),
 		path:               d.pathInput.Value(),
+		groupHomeInput:     d.groupHomeInput,
 		commandCursor:      d.commandCursor,
 		commandInput:       d.commandInput.Value(),
 		modelInput:         d.modelInput.Value(),
@@ -1047,6 +1060,7 @@ func (d *NewDialog) saveSnapshot() *dialogSnapshot {
 func (d *NewDialog) restoreSnapshot(s *dialogSnapshot) {
 	d.nameInput.SetValue(s.name)
 	d.pathInput.SetValue(s.path)
+	d.groupHomeInput = s.groupHomeInput
 	d.commandCursor = s.commandCursor
 	d.commandInput.SetValue(s.commandInput)
 	d.modelInput.SetValue(s.modelInput)
@@ -1075,7 +1089,7 @@ func (d *NewDialog) restoreSnapshot(s *dialogSnapshot) {
 // previewRecentSession pre-fills the dialog from a recent session row (keeps picker open).
 func (d *NewDialog) previewRecentSession(rs *statedb.RecentSessionRow) {
 	d.nameInput.SetValue(rs.Title)
-	d.pathInput.SetValue(rs.ProjectPath)
+	d.setEnteredPath(rs.ProjectPath)
 
 	// Default to shell/custom command mode.
 	d.commandCursor = 0
@@ -1469,6 +1483,9 @@ func (d *NewDialog) ToggleMultiRepo() {
 	d.multiRepoEnabled = !d.multiRepoEnabled
 	if d.multiRepoEnabled {
 		currentPath := strings.TrimSpace(d.pathInput.Value())
+		if d.usesGroupHome() {
+			currentPath = "."
+		}
 		if currentPath != "" {
 			d.multiRepoPaths = []string{currentPath}
 		} else {
@@ -1479,7 +1496,7 @@ func (d *NewDialog) ToggleMultiRepo() {
 	} else {
 		// Collapse back to the first non-empty path
 		if len(d.multiRepoPaths) > 0 {
-			d.pathInput.SetValue(d.multiRepoPaths[0])
+			d.setEnteredPath(d.multiRepoPaths[0])
 		}
 		d.multiRepoPaths = nil
 		d.multiRepoPathCursor = 0
@@ -2495,14 +2512,14 @@ func (d *NewDialog) Update(msg tea.Msg) (*NewDialog, tea.Cmd) {
 			case tea.KeyRunes:
 				// Printable char: clear field, focus textinput, let rune fall through
 				d.pathSoftSelected = false
-				d.pathInput.SetValue("")
+				d.setEnteredPath("")
 				d.pathInput.SetCursor(0)
 				d.pathInput.Focus()
 				d.pathCycler.Reset()
 				// DON'T return — let the rune reach textinput.Update() below
 			case tea.KeyBackspace, tea.KeyDelete:
 				d.pathSoftSelected = false
-				d.pathInput.SetValue("")
+				d.setEnteredPath("")
 				d.pathInput.SetCursor(0)
 				d.pathInput.Focus()
 				d.pathCycler.Reset()
@@ -2518,7 +2535,7 @@ func (d *NewDialog) Update(msg tea.Msg) (*NewDialog, tea.Cmd) {
 		if isNewDialogTabKey(msg) {
 			// On path field (or multi-repo path editing): trigger autocomplete or cycle through matches.
 			isPathEditing := cur == focusPath || d.multiRepoEditing
-			if isPathEditing && !d.remoteTarget {
+			if isPathEditing && !d.remoteTarget && !d.usesGroupHome() {
 				path := d.pathInput.Value()
 				// The form shows the start folder as ~/... (ASK-211): stat the
 				// expanded path, or a complete folder reads as partial and Tab
@@ -2529,14 +2546,14 @@ func (d *NewDialog) Update(msg tea.Msg) (*NewDialog, tea.Cmd) {
 
 				if d.pathCycler.IsActive() || isPartial {
 					if d.pathCycler.IsActive() {
-						d.pathInput.SetValue(d.pathCycler.Next())
+						d.setEnteredPath(d.pathCycler.Next())
 						d.pathInput.SetCursor(len(d.pathInput.Value()))
 						return d, nil
 					}
 					matches, err := session.GetDirectoryCompletions(path)
 					if err == nil && len(matches) > 0 {
 						d.pathCycler.SetMatches(matches)
-						d.pathInput.SetValue(d.pathCycler.Next())
+						d.setEnteredPath(d.pathCycler.Next())
 						d.pathInput.SetCursor(len(d.pathInput.Value()))
 						return d, nil
 					}
@@ -2548,7 +2565,7 @@ func (d *NewDialog) Update(msg tea.Msg) (*NewDialog, tea.Cmd) {
 			if isPathEditing && d.suggestionNavigated && d.pathSuggestionCursor > 0 {
 				suggestionIdx := d.pathSuggestionCursor - 1
 				if suggestionIdx < len(d.pathSuggestions) {
-					d.pathInput.SetValue(d.pathSuggestions[suggestionIdx])
+					d.setEnteredPath(d.pathSuggestions[suggestionIdx])
 					d.pathInput.SetCursor(len(d.pathInput.Value()))
 				}
 			}
@@ -2573,7 +2590,7 @@ func (d *NewDialog) Update(msg tea.Msg) (*NewDialog, tea.Cmd) {
 			// that doesn't point to an existing directory. Tab should stick to
 			// the input until the user has a usable path; otherwise it silently
 			// jumps to the agent selector and the typed path is left dangling.
-			if isPathEditing && !d.remoteTarget {
+			if isPathEditing && !d.remoteTarget && !d.usesGroupHome() {
 				v := strings.Trim(strings.TrimSpace(d.pathInput.Value()), "'\"")
 				if d.remoteTarget && v != "" {
 					d.moveFocus(1)
@@ -2681,6 +2698,7 @@ func (d *NewDialog) Update(msg tea.Msg) (*NewDialog, tea.Cmd) {
 			case cur == focusPath || (cur == focusMultiRepo && d.multiRepoEditing):
 				d.pathSoftSelected = false
 				d.pathInput.Focus()
+				d.groupHomeInput = ""
 				deleteWordBackwardPath(&d.pathInput)
 				d.suggestionNavigated = false
 				d.suggestionsActive = false
@@ -2705,7 +2723,11 @@ func (d *NewDialog) Update(msg tea.Msg) (*NewDialog, tea.Cmd) {
 					d.branchPicker = NewBranchPickerDialog()
 				}
 				d.branchPicker.SetSize(d.width, d.height)
-				if err := d.branchPicker.Show(strings.Trim(strings.TrimSpace(d.pathInput.Value()), "'\""), d.branchInput.Value()); err != nil {
+				source := strings.Trim(strings.TrimSpace(d.pathInput.Value()), "'\"")
+				if d.usesGroupHome() {
+					source = "."
+				}
+				if err := d.branchPicker.Show(source, d.branchInput.Value()); err != nil {
 					d.SetError(err.Error())
 				} else {
 					d.ClearError()
@@ -2792,7 +2814,7 @@ func (d *NewDialog) Update(msg tea.Msg) (*NewDialog, tea.Cmd) {
 				// browse for empty or not-yet-existing paths (where the
 				// dropdown is genuinely useful).
 				v := strings.Trim(strings.TrimSpace(d.pathInput.Value()), "'\"")
-				if d.remoteTarget && v != "" {
+				if d.usesGroupHome() || d.remoteTarget && v != "" {
 					d.moveFocus(1)
 					return d, nil
 				}
@@ -3075,6 +3097,7 @@ func (d *NewDialog) Update(msg tea.Msg) (*NewDialog, tea.Cmd) {
 		oldValue := d.pathInput.Value()
 		d.pathInput, cmd = d.pathInput.Update(msg)
 		if d.pathInput.Value() != oldValue {
+			d.groupHomeInput = ""
 			// A branch derived from an empty name follows the folder (#2913).
 			if d.worktreeEnabled && d.branchAutoSet && strings.TrimSpace(d.nameInput.Value()) == "" {
 				d.autoBranchFromName()

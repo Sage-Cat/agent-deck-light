@@ -82,8 +82,8 @@ type UserConfig struct {
 	// If empty or invalid, defaults to "shell" (no pre-selection)
 	DefaultTool string `toml:"default_tool,omitempty"`
 
-	// DefaultPath is the global fallback project directory for `agent-deck add`
-	// when no explicit path or group default_path is provided.
+	// DefaultPath is the fallback project directory for ungrouped add and launch
+	// commands without an explicit path.
 	DefaultPath string `toml:"default_path,omitempty"`
 
 	// Hotkeys overrides default keyboard shortcuts in the TUI.

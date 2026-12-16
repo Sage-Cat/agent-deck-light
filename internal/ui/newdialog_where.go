@@ -125,6 +125,9 @@ func (d *NewDialog) GetWhereRemoteCreateOptions() (session.RemoteAddOptions, str
 		return session.RemoteAddOptions{}, "Run in Docker sandbox is not carried to a remote or new sandbox; turn it off or pick this machine"
 	}
 	name, path, command := d.GetRemoteValues()
+	if d.usesGroupHome() {
+		path = "."
+	}
 	opts := session.RemoteAddOptions{Tool: command, Title: name, Path: path}
 	if d.worktreeEnabled {
 		opts.WorktreeBranch = strings.TrimSpace(d.branchInput.Value())

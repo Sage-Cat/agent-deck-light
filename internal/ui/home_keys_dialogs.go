@@ -150,6 +150,7 @@ func (h *Home) handleNewDialogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// is still open and can show the error. A declared path that stayed
 		// relative could also never match a hook-reported cwd (#1731).
 		multiRepoPaths, multiRepoEnabled := h.newDialog.GetMultiRepoPaths()
+		groupHome := h.newDialog.usesGroupHome() && !multiRepoEnabled
 		absPath, absErr := absLocalProjectPath(path)
 		if absErr == nil {
 			path = absPath
@@ -183,7 +184,15 @@ func (h *Home) handleNewDialogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			// fallback: a worktree enabled by config default (not an explicit
 			// user toggle) on a non-repo dir falls back to a normal session
 			// instead of erroring, while an explicit worktree still fails loud.
-			wtPath, repoRoot, fallback, errMsg := resolveWorktreeTarget(path, branchName, h.newDialog.IsWorktreeExplicit())
+			repoSource := path
+			if groupHome {
+				repoSource, absErr = absLocalProjectPath(".")
+				if absErr != nil {
+					h.newDialog.SetError("Cannot determine the working directory for the worktree")
+					return h, nil
+				}
+			}
+			wtPath, repoRoot, fallback, errMsg := resolveWorktreeTarget(repoSource, branchName, h.newDialog.IsWorktreeExplicit())
 			if errMsg != "" {
 				h.newDialog.SetError(errMsg)
 				return h, nil
@@ -193,6 +202,8 @@ func (h *Home) handleNewDialogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				worktreeEnabled = false
 				branchName = ""
 			} else {
+				groupHome = false
+				path = repoSource
 				worktreePath = wtPath
 				worktreeRepoRoot = repoRoot
 			}
@@ -260,7 +271,7 @@ func (h *Home) handleNewDialogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 
 		// Only non-worktree sessions may need interactive "create directory" confirmation.
-		if !worktreeEnabled {
+		if !worktreeEnabled && !groupHome {
 			if _, err := os.Stat(path); os.IsNotExist(err) {
 				if h.newDialog.agentPickerActive() {
 					h.newDialog.SetError("Working directory no longer exists")
@@ -330,6 +341,7 @@ func (h *Home) handleNewDialogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			parentProjectPath,
 			tempID,
 			h.newDialog.agentPickerActive() && typedName == "",
+			groupHome,
 		))
 
 	case msg.String() == "esc":
@@ -864,6 +876,7 @@ func (h *Home) confirmCreateDirectory() tea.Cmd {
 		parentProjectPath,
 		"",    // no placeholder — non-worktree sessions are fast
 		false, // not auto-named
+		false,
 	))
 }
 

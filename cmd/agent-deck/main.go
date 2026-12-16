@@ -2450,8 +2450,10 @@ func handleAddCommand(profile string, args []string, inspectFlags func(*flag.Fla
 		fmt.Println("Add a new session to Agent Deck.")
 		fmt.Println()
 		fmt.Println("Arguments:")
-		fmt.Println("  [path]    Project directory (default: group default_path, then global default_path,")
-		fmt.Println("            then the group's most recent session path, then current directory)")
+		fmt.Println("  [path]    Project directory. With a group, defaults to its default_path or")
+		fmt.Println("            ~/agent-deck/groups/<group> when default_path is unset.")
+		fmt.Println("            Without a group, uses global default_path or the current directory.")
+		fmt.Println("            Worktree creation uses a configured directory or the current directory.")
 		fmt.Println()
 		fmt.Println("Options:")
 		fs.PrintDefaults()
@@ -2547,7 +2549,7 @@ func handleAddCommand(profile string, args []string, inspectFlags func(*flag.Fla
 		fmt.Fprintln(os.Stderr, "Warning: --plugin is persisted but cannot be installed or enabled automatically over SSH; configure the selected plugins in the remote Claude profile.")
 	}
 
-	// Path argument is optional; if omitted with -g/--group, we'll try group default_path.
+	// A positional path takes priority over directory defaults.
 	// Fix: sanitize input to remove surrounding quotes that cause issues.
 	rawPathArg := strings.Trim(fs.Arg(0), "'\"")
 	explicitPathProvided := rawPathArg != ""
@@ -2688,43 +2690,22 @@ func handleAddCommand(profile string, args []string, inspectFlags func(*flag.Fla
 		}
 	}
 
-	if explicitPathProvided {
-		path, err = resolveAddPath(rawPathArg)
-		if err != nil {
-			fmt.Printf("Error: failed to resolve path: %v\n", err)
-			exitCLI(1)
+	var location sessionCreationPath
+	if *sshHost != "" {
+		// SSH paths belong to the remote host. The local cwd is only used
+		// as the session's ProjectPath placeholder.
+		if explicitPathProvided && *sshRemotePath != "" {
+			fmt.Fprintf(os.Stderr, "warning: both a positional path (%q) and --remote-path (%q) were given; "+
+				"the positional path is discarded, --remote-path is used\n", rawPathArg, *sshRemotePath)
 		}
+		path, *sshRemotePath, err = resolveSSHAddPaths(explicitPathProvided, rawPathArg, *sshRemotePath)
 	} else {
-		// No explicit path provided: use the group's explicitly configured
-		// default_path first, then global config default_path, then the
-		// group's most-recent-session path, then cwd.
-		//
-		// #1879: the most-recent-session path is derived, not configured — it
-		// must not shadow the global config default_path the way an explicit
-		// per-group default_path does.
-		var recentSessionPath string
-		if sessionGroup != "" {
-			if explicitPath, hasExplicit := groupTree.ExplicitDefaultPathForGroup(sessionGroup); hasExplicit {
-				path = explicitPath
-			} else {
-				recentSessionPath = groupTree.RecentSessionPathForGroup(sessionGroup)
-			}
-		}
-		if path == "" {
-			if userCfg, cfgErr := session.LoadUserConfig(); cfgErr == nil {
-				path = resolveConfiguredDefaultPath(userCfg.DefaultPath)
-			}
-		}
-		if path == "" {
-			path = recentSessionPath
-		}
-		if path == "" {
-			path, err = os.Getwd()
-			if err != nil {
-				fmt.Printf("Error: failed to get current directory: %v\n", err)
-				exitCLI(1)
-			}
-		}
+		location, err = resolveLocalCreationPath(rawPathArg, sessionGroup, groupTree, wtBranch != "")
+		path = location.path
+	}
+	if err != nil {
+		NewCLIOutput(*jsonOutput, false).Error(fmt.Sprintf("failed to resolve path: %v", err), ErrCodeInvalidOperation)
+		exitCLI(1)
 	}
 
 	if *startupQuery != "" {
@@ -2741,38 +2722,12 @@ func handleAddCommand(profile string, args []string, inspectFlags func(*flag.Fla
 		NewCLIOutput(*jsonOutput, false).Error(err.Error(), ErrCodeInvalidOperation)
 		exitCLI(1)
 	}
-	// Verify path exists and is a directory (skip for SSH remote sessions)
-	if *sshHost != "" {
-		// An explicitly given path (positional arg, e.g. `add <remote-path>
-		// --ssh <host>`) names the REMOTE working directory when --ssh is in
-		// play: the project lives on the remote host, so this is never a
-		// local path to validate or launch tmux in. Prior to this fix an
-		// explicit positional path was silently dropped on the floor here:
-		// it became the session's local ProjectPath placeholder (nonsensical,
-		// since it names a path that typically doesn't exist locally) while
-		// SSHRemotePath stayed empty, so wrapForSSH never `cd`'d into it and
-		// the session launched in the SSH login shell's default directory
-		// instead of the intended remote worktree. Route it into
-		// --remote-path (an explicit --remote-path flag still wins, matching
-		// the documented `--ssh --remote-path` pattern) and fall back to CWD
-		// as the local placeholder, exactly as the no-positional-path case
-		// already does. Fixes asheshgoplani/agent-deck#1711 / #1710.
-		// A positional path is routed as the RAW argument (rawPathArg, before
-		// resolveAddPath's local ExpandPath/Abs above), never the already
-		// locally-resolved `path`: see resolveSSHAddPaths' doc comment for why
-		// local resolution of a remote path is never correct.
-		if explicitPathProvided && *sshRemotePath != "" {
-			fmt.Fprintf(os.Stderr, "warning: both a positional path (%q) and --remote-path (%q) were given; "+
-				"the positional path is discarded, --remote-path is used\n", rawPathArg, *sshRemotePath)
-		}
-		var localPlaceholder string
-		localPlaceholder, *sshRemotePath, err = resolveSSHAddPaths(explicitPathProvided, rawPathArg, *sshRemotePath)
-		if err != nil {
-			fmt.Printf("Error: %v\n", err)
+	// Check the local destination. SSH sessions have no local group home.
+	if *sshHost == "" {
+		if err := location.ensureGroupHome(); err != nil {
+			NewCLIOutput(*jsonOutput, false).Error(err.Error(), ErrCodeInvalidOperation)
 			exitCLI(1)
 		}
-		path = localPlaceholder
-	} else {
 		info, err := os.Stat(path)
 		if err != nil && *createDir {
 			if mkErr := os.MkdirAll(path, 0o755); mkErr != nil {

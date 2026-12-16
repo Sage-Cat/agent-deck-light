@@ -634,6 +634,51 @@ func resolveAddPath(rawPathArg string) (string, error) {
 	return filepath.Abs(session.ExpandPath(rawPathArg))
 }
 
+type sessionCreationPath struct {
+	path          string
+	autoHomeGroup string
+}
+
+func (p sessionCreationPath) ensureGroupHome() error {
+	if p.autoHomeGroup == "" {
+		return nil
+	}
+	_, err := session.EnsureGroupHome(p.autoHomeGroup)
+	return err
+}
+
+// resolveLocalCreationPath selects a path without making directories. Worktree
+// requests use configured source paths rather than creating a group home.
+func resolveLocalCreationPath(rawPath, groupPath string, groupTree *session.GroupTree, worktreeSource bool) (sessionCreationPath, error) {
+	if rawPath != "" {
+		path, err := resolveAddPath(rawPath)
+		return sessionCreationPath{path: path}, err
+	}
+	if groupPath != "" {
+		if !worktreeSource {
+			path, automatic, err := groupTree.NewSessionPathForGroup(groupPath)
+			if err != nil {
+				return sessionCreationPath{}, err
+			}
+			resolved := sessionCreationPath{path: path}
+			if automatic {
+				resolved.autoHomeGroup = groupPath
+			}
+			return resolved, nil
+		}
+		if path, ok := groupTree.ExplicitDefaultPathForGroup(groupPath); ok {
+			return sessionCreationPath{path: path}, nil
+		}
+	}
+	if cfg, err := session.LoadUserConfig(); err == nil && cfg != nil {
+		if path := resolveConfiguredDefaultPath(cfg.DefaultPath); path != "" {
+			return sessionCreationPath{path: path}, nil
+		}
+	}
+	path, err := os.Getwd()
+	return sessionCreationPath{path: path}, err
+}
+
 // resolveSSHAddPaths applies `agent-deck add`'s --ssh path-routing rule: the
 // project lives on the remote host, so the resolved positional path is never
 // a local path to validate or launch tmux in.

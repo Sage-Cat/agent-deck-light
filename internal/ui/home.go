@@ -9595,10 +9595,16 @@ func (h *Home) openLocalNewSessionDialog() tea.Cmd {
 			}
 		}
 	}
-	defaultPath := h.getDefaultPathForGroup(groupPath)
+	defaultPath, groupHome, pathErr := h.groupTree.NewSessionPathForGroup(groupPath)
 	conductors := h.activeConductorSessions()
 	suggestedParentID := h.suggestConductorParent()
 	h.newDialog.ShowInGroup(groupPath, groupName, defaultPath, conductors, suggestedParentID)
+	if groupHome {
+		h.newDialog.groupHomeInput = h.newDialog.pathInput.Value()
+	}
+	if pathErr != nil {
+		h.newDialog.SetError(pathErr.Error())
+	}
 	if cfg, _ := session.LoadUserConfig(); cfg != nil && cfg.UI.NewSessionAgentPicker {
 		h.newDialog.enableAgentPicker(cfg)
 		return nil
