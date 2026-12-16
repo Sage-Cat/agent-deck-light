@@ -35,6 +35,12 @@ default_path = "~/repos/devops"    # working directory for new sessions
 
 On startup each group with `create = true` is created if missing (along with any parent groups). `default_path` is written to the state DB for any group that exists — including groups created from your sessions — so `create = true` is optional when the group is already there. Reconciliation is additive: removing a group from `config.toml` leaves the group and its sessions in place, and omitting `default_path` keeps any value already set. Clear a default with `agent-deck group update <name> --clear-default-path`.
 
+For new local sessions with no explicit launch path, a group uses its configured
+`default_path` or a home directory at `~/agent-deck/groups/<group path>`.
+For example, `engineering/backend` gets `~/agent-deck/groups/engineering/backend`.
+Agent Deck creates the directory when a session is created. Existing sessions
+retain their working directories.
+
 ### Per-group Claude config
 
 Agent Deck supports per-group `CLAUDE_CONFIG_DIR` and `env_file` overrides. Useful when a single profile hosts groups that should authenticate against different Claude accounts — for example, a personal profile hosting a `conductor` group pinned to `~/.claude-team` while other groups stay on `~/.claude`.

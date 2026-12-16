@@ -556,8 +556,10 @@ Usage: agent-deck add [path] [options]
 Add a new session to Agent Deck.
 
 Arguments:
-  [path]    Project directory (default: group default_path, then global default_path,
-            then the group's most recent session path, then current directory)
+  [path]    Project directory. With a group, defaults to its default_path or
+            ~/agent-deck/groups/<group> when default_path is unset.
+            Without a group, uses global default_path or the current directory.
+            Worktree creation uses a configured directory or the current directory.
 
 Options:
   -Q	Create a quick session (short)
@@ -2112,8 +2114,10 @@ Create, start, and optionally send a message to a new session in one step.
 Combines: add + session start + session send
 
 Arguments:
-  [path]    Project directory (default: group default_path, then global default_path,
-            then the group's most recent session path, then current directory)
+  [path]    Project directory. With a group, defaults to its default_path or
+            ~/agent-deck/groups/<group> when default_path is unset.
+            Without a group, uses global default_path or the current directory.
+            Worktree creation uses a configured directory or the current directory.
 
 Options:
   -account string
