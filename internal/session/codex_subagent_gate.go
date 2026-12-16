@@ -220,6 +220,11 @@ func CodexSubagentThread(threadID, codexHome string) bool {
 	return ok && codexNonUserThread(meta)
 }
 
+func codexExecThread(threadID, codexHome string) bool {
+	meta, ok := codexThreadMetaForSession(threadID, codexHome)
+	return ok && meta.valid && meta.Source == "exec"
+}
+
 func codexNonUserThread(meta codexThreadMeta) bool {
 	return meta.valid && (meta.ParentThreadID != "" ||
 		meta.ThreadSource == "subagent" || meta.ThreadSource == "guardian_review")
@@ -264,11 +269,14 @@ func (i *Instance) codexHookFromForeignThread(hs *HookStatus) bool {
 		return false
 	}
 	sid := strings.TrimSpace(hs.SessionID)
+	if i.rejectDiscardedCodexEvidence(sid) {
+		return true
+	}
 	if sid == "" || sid == i.CodexSessionID {
 		return false
 	}
 	home := i.getCodexHomeDir()
-	return CodexSubagentThread(sid, home) || CodexUnbackedTurnEnd(sid, hs.Event, home)
+	return CodexSubagentThread(sid, home) || codexExecThread(sid, home) || CodexUnbackedTurnEnd(sid, hs.Event, home)
 }
 
 // shouldRejectCodexUnbackedTurnEnd reports whether a turn-end notify names a
@@ -312,7 +320,13 @@ func codexHookEventEndsTurn(event string) bool {
 }
 
 func (i *Instance) filterCodexProcessProbeCandidate(candidateID string) string {
-	if candidateID == "" || !i.shouldRejectCodexSubagentRebind(candidateID) {
+	if candidateID == "" {
+		return ""
+	}
+	if codexExecThread(candidateID, i.getCodexHomeDir()) {
+		return ""
+	}
+	if !i.shouldRejectCodexSubagentRebind(candidateID) {
 		return candidateID
 	}
 	_ = WriteSessionIDLifecycleEvent(SessionIDLifecycleEvent{

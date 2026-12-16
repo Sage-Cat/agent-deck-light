@@ -1251,6 +1251,9 @@ func (i *Instance) buildCodexCommand(baseCommand string) string {
 	// fresh, resume and fork spawns alike since a -c override never persists.
 	identityFlag := i.codexIdentityFlag(codexHome, i.EffectiveWorkingDir())
 
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
 	// Issue #756: Gate `codex resume <sid>` on rollout-file existence.
 	// If Codex died before flushing its rollout JSONL (tmux crash, kill -9
 	// in the SessionStart→first-flush window), the captured session_id is
@@ -1265,7 +1268,10 @@ func (i *Instance) buildCodexCommand(baseCommand string) string {
 			slog.String("title", i.Title),
 			slog.String("sid", i.CodexSessionID),
 			slog.String("codex_home", codexHome))
-		i.clearCodexSessionBinding()
+		if err := i.clearCodexSessionBinding(false); err != nil {
+			sessionLog.Warn("codex_stale_binding_clear_failed", slog.String("error", err.Error()))
+			return envPrefix + command + yoloFlag + modelFlag + reasoningFlag + identityFlag
+		}
 	}
 
 	// Safety net (incident 2026-07-15): codex loads non-user child threads

@@ -1762,6 +1762,7 @@ func (s *Storage) convertToInstances(data *StorageData) ([]*Instance, []*GroupDa
 			OpenCodeSessionDir:           instData.OpenCodeSessionDir,
 			openCodeSessionDirID:         instData.OpenCodeSessionID,
 			CodexSessionID:               instData.CodexSessionID,
+			codexPersistedSessionID:      instData.CodexSessionID,
 			CodexDetectedAt:              instData.CodexDetectedAt,
 			ToolOptionsJSON:              instData.ToolOptionsJSON,
 			LatestPrompt:                 instData.LatestPrompt,

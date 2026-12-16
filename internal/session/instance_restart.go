@@ -108,13 +108,16 @@ func (i *Instance) clearSessionBindingForFreshStart() error {
 		i.lastOpenCodeScanAt = time.Time{}
 	}
 
-	if i.Tool == "codex" {
+	if IsCodexCompatible(i.Tool) {
 		i.mu.Lock()
-		i.clearCodexSessionBinding()
+		err := i.clearCodexSessionBinding(true)
 		i.CodexStartedAt = 0
 		i.lastCodexScanAt = time.Time{}
 		i.pendingCodexRestartWarning = ""
 		i.mu.Unlock()
+		if err != nil {
+			return fmt.Errorf("clear Codex binding: %w", err)
+		}
 	}
 
 	if i.Tool == "copilot" {
@@ -898,18 +901,14 @@ func (i *Instance) restart(env map[string]string) (err error) {
 
 	// If Codex session AND tmux session exists, use respawn-pane
 	if IsCodexCompatible(i.Tool) && i.tmuxSession != nil && i.tmuxSession.Exists() {
-		// Try to get session ID from tmux environment if not already set
+		i.mu.Lock()
 		if i.CodexSessionID == "" {
-			if envID, err := i.tmuxSession.GetEnvironment("CODEX_SESSION_ID"); err == nil && envID != "" {
-				i.CodexSessionID = envID
-				i.CodexDetectedAt = time.Now()
-				sessionLog.Info("restart_codex_recovered_id", slog.String("session_id", envID))
-			}
+			i.syncCodexSessionFromTmux()
 		}
-
 		if i.CodexSessionID == "" {
 			i.CodexStartedAt = time.Now().UnixMilli()
 		}
+		i.mu.Unlock()
 		prepInput := i.buildCodexCommand(i.Command)
 		resumeCmd, containerName, err := i.prepareCommand(prepInput)
 		if err != nil {
@@ -1311,6 +1310,19 @@ func (i *Instance) RestartFresh() error {
 	i.prepareRestartMCPConfig()
 	i.spawnGen.Add(1)
 
+	codex := IsCodexCompatible(i.Tool)
+	if codex {
+		i.mu.Lock()
+		i.codexFreshRestart = true
+		i.codexDiscardedSessionID = i.CodexSessionID
+		i.mu.Unlock()
+		defer func() {
+			i.mu.Lock()
+			i.codexFreshRestart = false
+			i.mu.Unlock()
+		}()
+	}
+
 	// Rotate the hook generation before the binding is cleared and the old
 	// process is killed: a late hook then fails the generation check instead
 	// of writing its id back.
@@ -1327,7 +1339,7 @@ func (i *Instance) RestartFresh() error {
 	// on the next load and resumed: fail the fresh restart before anything
 	// is torn down instead of reporting success.
 	if err := i.clearSessionBindingForFreshStart(); err != nil {
-		return fmt.Errorf("clearing the discarded Devin session binding: %w", err)
+		return fmt.Errorf("clear discarded session binding: %w", err)
 	}
 	restartFreshBindingCleared(i)
 
@@ -1353,6 +1365,9 @@ func (i *Instance) RestartFresh() error {
 	// have exited yet. Tearing the old spawn down is what a fresh restart asks
 	// for, so reap what its receipt owns, identity-checked, as a stop does.
 	i.clearOwnershipAfterTeardown(false)
+	if codex {
+		i.ClearHookStatus()
+	}
 
 	i.recreateTmuxSession()
 

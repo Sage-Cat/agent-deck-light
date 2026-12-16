@@ -100,6 +100,10 @@ func (i *Instance) UpdateHookStatus(status *HookStatus) {
 	}
 
 	i.mu.Lock()
+	if IsCodexCompatible(i.Tool) && i.rejectDiscardedCodexEvidence(status.SessionID) {
+		i.mu.Unlock()
+		return
+	}
 	// Issue #1846: whatever hookLastUpdate ends up COMMITTED when this call
 	// returns is agent-activity evidence — fold it into the durable record.
 	// The reject branches below restore the pre-event value first, so a
@@ -340,7 +344,12 @@ func (i *Instance) UpdateHookStatus(status *HookStatus) {
 		}
 		i.bindClaudeSessionFromHook(sessionID, hookSource, status.Event, "rebind")
 	case IsCodexCompatible(i.Tool):
+		if codexExecThread(sessionID, i.getCodexHomeDir()) {
+			restoreHook()
+			return
+		}
 		if sessionID == i.CodexSessionID {
+			i.bindDetectedCodexSession(sessionID)
 			return
 		}
 		// Quality gate (incident 2026-07-15): codex subagent threads fire
@@ -419,6 +428,7 @@ func (i *Instance) bindCodexSessionFromHook(sessionID, hookEvent string) error {
 	i.CodexSessionID = sessionID
 	i.recordCodexOwnership(sessionID)
 	i.CodexDetectedAt = detectedAt
+	i.codexPersistedSessionID = sessionID
 	i.hookSessionID = sessionID
 
 	if i.tmuxSession != nil && i.tmuxSession.Exists() {
@@ -443,27 +453,54 @@ func (i *Instance) persistCodexSessionBinding(sessionID string, detectedAt time.
 	return nil
 }
 
-// bindCodexSessionFromPane keeps the confirmed live ID available for restart.
-// A later probe retries persistence even when the in-memory ID already matches.
-func (i *Instance) bindCodexSessionFromPane(sessionID string) {
+// bindDetectedCodexSession persists accepted detection without waiting for a
+// full save. Retry a failed write, but leave steady-state polls read-only.
+func (i *Instance) bindDetectedCodexSession(sessionID string) {
 	if sessionID != i.CodexSessionID || i.CodexDetectedAt.IsZero() {
 		i.CodexSessionID = sessionID
 		i.CodexDetectedAt = time.Now()
 	}
 	i.recordCodexOwnership(sessionID)
-	_ = i.persistCodexSessionBinding(sessionID, i.CodexDetectedAt)
+	if i.codexPersistedSessionID != sessionID {
+		if err := i.persistCodexSessionBinding(sessionID, i.CodexDetectedAt); err == nil {
+			i.codexPersistedSessionID = sessionID
+		}
+	}
+}
+
+func (i *Instance) rejectDiscardedCodexEvidence(sessionID string) bool {
+	return i.codexFreshRestart || (sessionID != "" && sessionID == i.codexDiscardedSessionID)
 }
 
 // clearCodexSessionBinding removes the ID from sources that can restore it.
-func (i *Instance) clearCodexSessionBinding() {
-	_ = i.persistCodexSessionBinding("", time.Time{})
+// An explicit fresh start clears the binding regardless of its stored value.
+func (i *Instance) clearCodexSessionBinding(fresh bool) error {
+	expected := i.CodexSessionID
+	var err error
+	if fresh {
+		err = i.persistCodexSessionBinding("", time.Time{})
+	} else {
+		err = i.withOwningStateDB(func(db *statedb.StateDB) error {
+			return db.ClearCodexSessionBindingIfMatches(i.ID, expected)
+		})
+		if errors.Is(err, errNoStateDB) {
+			err = nil
+		}
+	}
+	if err != nil {
+		return err
+	}
 	i.CodexSessionID = ""
 	i.CodexDetectedAt = time.Time{}
+	i.codexPersistedSessionID = ""
 	i.hookSessionID = ""
 	ClearHookSessionAnchor(i.ID)
 	if i.tmuxSession != nil && i.tmuxSession.Exists() {
-		_ = i.tmuxSession.UnsetEnvironment("CODEX_SESSION_ID")
+		if current, _ := i.tmuxSession.GetEnvironment("CODEX_SESSION_ID"); fresh || current == expected {
+			_ = i.tmuxSession.UnsetEnvironment("CODEX_SESSION_ID")
+		}
 	}
+	return nil
 }
 
 // bindGeminiSessionFromHook is the Gemini counterpart of
@@ -928,10 +965,9 @@ func (i *Instance) SyncSessionIDsFromTmux() {
 		i.OpenCodeSessionID = id
 	}
 
-	if id, err := i.tmuxSession.GetEnvironment("CODEX_SESSION_ID"); err == nil && id != "" {
-		i.CodexSessionID = id
-		i.recordCodexOwnership(id)
-	}
+	i.mu.Lock()
+	i.syncCodexSessionFromTmux()
+	i.mu.Unlock()
 
 	if id, err := i.tmuxSession.GetEnvironment("COPILOT_SESSION_ID"); err == nil && id != "" {
 		i.CopilotSessionID = id
@@ -1182,10 +1218,8 @@ func (i *Instance) applyHookSessionIDLocked() {
 			i.markClaudeSessionIDVerified()
 		}
 	case IsCodexCompatible(i.Tool):
-		if i.hookSessionID != i.CodexSessionID {
-			i.CodexSessionID = i.hookSessionID
-			i.recordCodexOwnership(i.CodexSessionID)
-			i.CodexDetectedAt = time.Now()
+		if !i.rejectDiscardedCodexEvidence(i.hookSessionID) {
+			i.bindDetectedCodexSession(i.hookSessionID)
 		}
 	case i.Tool == "gemini":
 		if i.hookSessionID != i.GeminiSessionID {

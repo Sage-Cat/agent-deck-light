@@ -59,11 +59,14 @@ func (i *Instance) startCodexDetection() {
 // Codex stores sessions in ~/.codex/sessions/YYYY/MM/DD/*.jsonl
 // Session ID is a UUID that can be extracted from the filename
 // Since Codex has no "session list" command, we scan the filesystem
-func (i *Instance) resolveCodexDetectionCandidate(sessionID string, probeErr error) (id string, fromPane bool) {
+func (i *Instance) resolveCodexDetectionCandidate(sessionID string, probeErr error) string {
 	sessionID = i.filterCodexProcessProbeCandidate(sessionID)
 	if sessionID == "" && probeErr == nil {
 		if threadID, live := i.liveCodexBootstrapEvidence(nil); live {
-			return threadID, true
+			return threadID
+		}
+		if i.hasManagedLocalCodexPane() {
+			return ""
 		}
 		var pass StatusUpdatePass
 		// Warm evidence before serializing selection; no subprocess holds the
@@ -73,13 +76,14 @@ func (i *Instance) resolveCodexDetectionCandidate(sessionID string, probeErr err
 		defer codexBootstrapMu.Unlock()
 		exclude := i.codexExclusions(&pass)
 		if exclude == nil {
-			return "", false
+			return ""
 		}
 		sessionID = i.queryCodexSession(exclude, true)
 		i.recordCodexOwnership(sessionID)
-		return sessionID, false
+		return sessionID
 	}
-	return sessionID, sessionID != ""
+	i.recordCodexOwnership(sessionID)
+	return sessionID
 }
 
 func (i *Instance) detectCodexSessionAsync() {
@@ -96,19 +100,15 @@ func (i *Instance) detectCodexSessionAsync() {
 		}
 
 		sessionID, _, probeErr := i.queryCodexSessionFromProcessFiles(nil)
-		sessionID, fromPane := i.resolveCodexDetectionCandidate(sessionID, probeErr)
+		sessionID = i.resolveCodexDetectionCandidate(sessionID, probeErr)
 		if sessionID != "" {
 			i.mu.Lock()
-			if i.spawnGen.Load() != generation || (i.CodexSessionID != "" && i.CodexSessionID != sessionID) {
+			if i.spawnGen.Load() != generation || i.rejectDiscardedCodexEvidence(sessionID) ||
+				(i.CodexSessionID != "" && i.CodexSessionID != sessionID) {
 				i.mu.Unlock()
 				return
 			}
-			if fromPane {
-				i.bindCodexSessionFromPane(sessionID)
-			} else {
-				i.CodexSessionID = sessionID
-				i.CodexDetectedAt = time.Now()
-			}
+			i.bindDetectedCodexSession(sessionID)
 
 			// Store in tmux environment for restart
 			if i.tmuxSession != nil {
@@ -264,7 +264,7 @@ func queryCodexSessionWith(codexHome, projectPath string, codexStartedAt int64, 
 			// best user-sourced match instead of returning nothing when the
 			// most-recent match happens to be a subagent. See
 			// codex_subagent_gate.go.
-			if CodexSubagentThread(sessionID, codexHome) {
+			if CodexSubagentThread(sessionID, codexHome) || codexExecThread(sessionID, codexHome) {
 				return nil
 			}
 
@@ -1004,37 +1004,44 @@ func (i *Instance) updateCodexSession(excludeIDs map[string]bool, forceProbe boo
 	return i.updateCodexSessionForPass(excludeIDs, forceProbe, nil, false)
 }
 
+func (i *Instance) hasManagedLocalCodexPane() bool {
+	return i.CodexRolloutIsResolvableLocally() && i.tmuxSession != nil &&
+		(i.restartDB.Load() != nil || i.tmuxSession.Exists())
+}
+
+// syncCodexSessionFromTmux reads the binding from the instance's own pane.
+// The caller holds i.mu.
+func (i *Instance) syncCodexSessionFromTmux() string {
+	if i.tmuxSession == nil || i.codexFreshRestart {
+		return ""
+	}
+	id, err := i.tmuxSession.GetEnvironment("CODEX_SESSION_ID")
+	if err != nil || id == "" || i.rejectDiscardedCodexEvidence(id) || i.filterCodexProcessProbeCandidate(id) == "" {
+		return ""
+	}
+	i.bindDetectedCodexSession(id)
+	return id
+}
+
 // statusLocked is true only when called from updateStatus with i.mu held.
 func (i *Instance) updateCodexSessionForPass(excludeIDs map[string]bool, forceProbe bool, pass *StatusUpdatePass, statusLocked bool) string {
-	if !IsCodexCompatible(i.Tool) {
+	if !statusLocked {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+	}
+	if !IsCodexCompatible(i.Tool) || i.codexFreshRestart {
 		return ""
 	}
 
-	envSessionID := ""
-
-	// 1. Try to read from tmux environment first (authoritative if set)
-	if i.tmuxSession != nil {
-		if sessionID, err := i.tmuxSession.GetEnvironment("CODEX_SESSION_ID"); err == nil && sessionID != "" {
-			envSessionID = sessionID
-			changed := i.CodexSessionID != sessionID
-			if changed {
-				i.CodexSessionID = sessionID
-			}
-			// Only stamp CodexDetectedAt on a new/changed binding so steady-state
-			// polls do not dirty tool_data.codex_detected_at (#3414).
-			if changed || i.CodexDetectedAt.IsZero() {
-				i.CodexDetectedAt = time.Now()
-			}
-			i.recordCodexOwnership(i.CodexSessionID)
-		}
-	}
+	// 1. Read the authoritative binding from our own tmux session.
+	envSessionID := i.syncCodexSessionFromTmux()
 
 	// 2. Prefer live-process file detection (Linux /proc, macOS lsof fallback).
 	missingProbeDep := ""
 	if i.shouldRunCodexProcessProbe(forceProbe) {
 		sessionID, missingDep, probeErr := i.queryCodexSessionFromProcessFiles(pass)
 		sessionID = i.filterCodexProcessProbeCandidate(sessionID)
-		if sessionID != "" {
+		if sessionID != "" && !i.rejectDiscardedCodexEvidence(sessionID) {
 			changed := sessionID != i.CodexSessionID
 			if changed {
 				sessionLog.Debug(
@@ -1043,7 +1050,7 @@ func (i *Instance) updateCodexSessionForPass(excludeIDs map[string]bool, forcePr
 					slog.String("new_id", sessionID),
 				)
 			}
-			i.bindCodexSessionFromPane(sessionID)
+			i.bindDetectedCodexSession(sessionID)
 			if i.tmuxSession != nil && i.tmuxSession.Exists() && (changed || envSessionID == "") {
 				_ = i.tmuxSession.SetEnvironment("CODEX_SESSION_ID", i.CodexSessionID)
 			}
@@ -1074,8 +1081,8 @@ func (i *Instance) updateCodexSessionForPass(excludeIDs map[string]bool, forcePr
 		return missingProbeDep
 	}
 	if threadID, live := i.liveCodexBootstrapEvidence(pass); live {
-		if threadID != "" {
-			i.bindCodexSessionFromPane(threadID)
+		if threadID != "" && !i.rejectDiscardedCodexEvidence(threadID) {
+			i.bindDetectedCodexSession(threadID)
 			if i.tmuxSession != nil && i.tmuxSession.Exists() {
 				_ = i.tmuxSession.SetEnvironment("CODEX_SESSION_ID", threadID)
 			}
@@ -1083,39 +1090,12 @@ func (i *Instance) updateCodexSessionForPass(excludeIDs map[string]bool, forcePr
 		return missingProbeDep
 	}
 
-	if statusLocked {
-		return i.bootstrapCodexSessionStatusLocked(excludeIDs, pass, allowUnscoped, envSessionID, missingProbeDep)
+	// An attached local pane can prove its own thread. A same-directory rollout
+	// alone could belong to another client even while the pane is still starting.
+	if i.hasManagedLocalCodexPane() {
+		return missingProbeDep
 	}
-
-	// Fetch peer ownership before taking the bootstrap selection lock. Status
-	// readers and authoritative hook updates must remain available during I/O.
-	if excludeIDs == nil {
-		if pass == nil {
-			pass = &StatusUpdatePass{}
-		}
-		socket := tmux.DefaultSocketName()
-		if i.tmuxSession != nil {
-			socket = i.tmuxSession.SocketName
-		}
-		pass.codexOwnership(socket)
-	}
-
-	// Serialize fallback selection with publication so peers sharing a project
-	// cannot claim the same rollout from a pinned ownership snapshot.
-	codexBootstrapMu.Lock()
-	defer codexBootstrapMu.Unlock()
-	// Collect peer ownership only when a bootstrap disk scan will actually run.
-	if excludeIDs == nil {
-		excludeIDs = i.codexExclusions(pass)
-		if excludeIDs == nil {
-			return missingProbeDep // Unknown ownership must not become a guessed binding.
-		}
-	}
-
-	if sessionID := i.queryCodexSession(excludeIDs, allowUnscoped); sessionID != "" {
-		i.publishCodexBootstrapSession(sessionID, envSessionID)
-	}
-	return missingProbeDep
+	return i.bootstrapCodexSessionStatusLocked(excludeIDs, pass, allowUnscoped, envSessionID, missingProbeDep, statusLocked)
 }
 
 // bootstrapCodexSessionStatusLocked runs the bootstrap disk scan for the
@@ -1123,13 +1103,14 @@ func (i *Instance) updateCodexSessionForPass(excludeIDs map[string]bool, forcePr
 // around the ownership refresh and the $CODEX_HOME walk: holding it there
 // stalled every render-path reader for up to codexWalkDirTimeout (#2674).
 // Lock order is codexBootstrapMu before i.mu.
-func (i *Instance) bootstrapCodexSessionStatusLocked(excludeIDs map[string]bool, pass *StatusUpdatePass, allowUnscoped bool, envSessionID, missingProbeDep string) string {
+func (i *Instance) bootstrapCodexSessionStatusLocked(excludeIDs map[string]bool, pass *StatusUpdatePass, allowUnscoped bool, envSessionID, missingProbeDep string, statusLocked bool) string {
 	if pass == nil {
 		pass = &StatusUpdatePass{}
 	}
 	socket := tmux.DefaultSocketName()
 	ts := i.tmuxSession
 	started := i.lastStartTime
+	generation := i.spawnGen.Load()
 	hookID := i.hookSessionID
 	if ts != nil {
 		socket = ts.SocketName
@@ -1138,8 +1119,9 @@ func (i *Instance) bootstrapCodexSessionStatusLocked(excludeIDs map[string]bool,
 	// this bootstrap attempt. Do not resurrect or overwrite it.
 	superseded := func() bool {
 		return i.tmuxSession != ts || i.lastStartTime != started || i.hookSessionID != hookID ||
+			i.spawnGen.Load() != generation || i.codexFreshRestart ||
 			i.CodexSessionID != "" || !IsCodexCompatible(i.Tool) ||
-			(i.Status != StatusRunning && i.Status != StatusWaiting)
+			(statusLocked && i.Status != StatusRunning && i.Status != StatusWaiting)
 	}
 
 	i.mu.Unlock()
@@ -1164,7 +1146,7 @@ func (i *Instance) bootstrapCodexSessionStatusLocked(excludeIDs map[string]bool,
 	sessionID := queryCodexSessionWith(codexHome, projectPath, startedAt, id, excludeIDs, allowUnscoped)
 	i.mu.Lock()
 
-	if sessionID != "" && !superseded() {
+	if sessionID != "" && !superseded() && !i.rejectDiscardedCodexEvidence(sessionID) {
 		i.publishCodexBootstrapSession(sessionID, envSessionID)
 	}
 	return missingProbeDep
@@ -1183,11 +1165,7 @@ func (i *Instance) publishCodexBootstrapSession(sessionID, envSessionID string) 
 			slog.String("new_id", sessionID),
 		)
 	}
-	i.CodexSessionID = sessionID
-	if changed || i.CodexDetectedAt.IsZero() {
-		i.CodexDetectedAt = time.Now()
-	}
-	i.recordCodexOwnership(i.CodexSessionID)
+	i.bindDetectedCodexSession(sessionID)
 
 	// Sync back to tmux environment for future restarts
 	// Skip redundant writes when env already matches: each write is a tmux subprocess.

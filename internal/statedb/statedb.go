@@ -1907,6 +1907,39 @@ func (s *StateDB) WriteCodexSessionBinding(id, sessionID string, detectedAt time
 	return s.writeHarnessSessionBinding(id, sessionID, "codex", detectedAt)
 }
 
+// ClearCodexSessionBindingIfMatches drops a stale ID without erasing a newer
+// binding persisted by another process.
+func (s *StateDB) ClearCodexSessionBindingIfMatches(id, expected string) error {
+	return withBusyRetry(func() error {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		result, err := tx.Exec(
+			`UPDATE instances
+			   SET tool_data = json_set(tool_data, '$.codex_session_id', '', '$.codex_detected_at', 0)
+			 WHERE id = ? AND json_extract(tool_data, '$.codex_session_id') = ?`,
+			id, expected)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 0 {
+			if _, err := tx.Exec(
+				`UPDATE session_links SET authoritative = 0
+				 WHERE session_id = ? AND harness = 'codex' AND native_id = ? AND authoritative <> 0`,
+				id, expected); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
+	})
+}
+
 // WriteGeminiSessionBinding is the Gemini counterpart of
 // WriteClaudeSessionBinding. See that function's doc comment for the
 // PERSIST-12 / json_set / withBusyRetry rationale; the Gemini rebind

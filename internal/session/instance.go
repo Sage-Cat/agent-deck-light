@@ -373,6 +373,10 @@ type Instance struct {
 	CodexDetectedAt time.Time `json:"codex_detected_at,omitempty"`
 	CodexStartedAt  int64     `json:"-"` // Unix millis when we started Codex (for session matching, not persisted)
 	lastCodexScanAt time.Time // Rate-limits expensive ~/.codex/sessions scans
+	// Guarded by mu. A fresh restart discards evidence from the old pane.
+	codexFreshRestart       bool
+	codexDiscardedSessionID string
+	codexPersistedSessionID string
 	// Usage-limit detection (#1802), all guarded by i.mu.
 	// lastUsageLimitScanAt throttles the transcript read (records scan START).
 	// usageLimitedCached memoises the verdict for that window (usageLimitVerdict
