@@ -142,7 +142,9 @@ func TestCodexStaleRestartPreservesNewerStoredBinding(t *testing.T) {
 
 	inst := NewInstanceWithTool("codex-stale-restart", t.TempDir(), "codex")
 	inst.CodexSessionID = generateUUID()
+	t.Setenv("CODEX_HOME", t.TempDir())
 	inst.CodexDetectedAt = time.Now()
+	writeRollout(t, inst.getCodexHomeDir(), inst.CodexSessionID, inst.ProjectPath, "", "", inst.CodexDetectedAt)
 	stale := persistAndReload(t, storage, inst, StatusWaiting)
 	latest, _, err := storage.LoadWithGroups()
 	if err != nil || len(latest) != 1 {
@@ -160,6 +162,32 @@ func TestCodexStaleRestartPreservesNewerStoredBinding(t *testing.T) {
 		t.Fatalf("restart should use the newer stored binding %q", newID)
 	}
 	checkStoredCodexBinding(t, storage, newID)
+}
+
+func TestCodexStaleSnapshotCannotRestoreClearedBinding(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	storage, err := NewStorageWithProfile("_test-codex-cleared-binding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+
+	inst := NewInstanceWithTool(t.Name(), t.TempDir(), "codex")
+	inst.LaunchedTool = "codex"
+	inst.CodexSessionID = generateUUID()
+	inst.CodexDetectedAt = time.Now()
+	writeRollout(t, inst.getCodexHomeDir(), inst.CodexSessionID, inst.ProjectPath, "", "", inst.CodexDetectedAt)
+	stale := persistAndReload(t, storage, inst, StatusWaiting)
+	if err := storage.GetDB().WriteCodexSessionBinding(inst.ID, "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stale.requirePriorCodexBinding(); err == nil || !strings.Contains(err.Error(), "conversation ID") {
+		t.Fatalf("stale snapshot should not restore a cleared ID: %v", err)
+	}
+	if stale.CodexSessionID != "" {
+		t.Fatalf("stale snapshot retained a discarded ID %q", stale.CodexSessionID)
+	}
+	checkStoredCodexBinding(t, storage, "")
 }
 
 func checkStoredCodexBinding(t *testing.T, storage *Storage, want string) {

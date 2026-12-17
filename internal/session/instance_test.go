@@ -2122,6 +2122,16 @@ func TestInstance_CanRestartFresh(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "previously launched legacy codex without session ID",
+			inst: &Instance{Tool: "codex", LastStartedAt: time.Now()},
+			want: true,
+		},
+		{
+			name: "new codex without session ID",
+			inst: &Instance{Tool: "codex"},
+			want: false,
+		},
+		{
 			name: "shell never offers fresh restart",
 			inst: &Instance{Tool: "shell"},
 			want: false,
