@@ -1045,6 +1045,10 @@ func (i *Instance) bindLiveCodexThreadLocked() bool {
 	return true
 }
 
+func priorCodexLaunch(tool string, startedAt time.Time) bool {
+	return IsCodexCompatible(tool) || (tool == "" && !startedAt.IsZero())
+}
+
 // requirePriorCodexBinding runs under the spawn lock. A previously launched
 // Codex pane needs positive identity evidence before it can be replaced.
 func (i *Instance) requirePriorCodexBinding() error {
@@ -1054,11 +1058,11 @@ func (i *Instance) requirePriorCodexBinding() error {
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if i.codexFreshRestart || (i.CodexSessionID != "" && codexRolloutExistsInHome(i.CodexSessionID, i.getCodexHomeDir())) {
+	if i.codexFreshRestart {
 		return nil
 	}
 
-	launched := IsCodexCompatible(i.LaunchedTool) || (i.LaunchedTool == "" && !i.LastStartedAt.IsZero())
+	launched := priorCodexLaunch(i.LaunchedTool, i.LastStartedAt)
 	// Another Agent Deck process may have launched the pane or persisted its
 	// exact ID since this instance was loaded.
 	err := i.withOwningStateDB(func(db *statedb.StateDB) error {
@@ -1066,15 +1070,29 @@ func (i *Instance) requirePriorCodexBinding() error {
 		if err != nil || row == nil {
 			return err
 		}
-		tool := rowLaunchedTool(row)
-		launched = launched || IsCodexCompatible(tool) || (tool == "" && !ReadLastStartedAtFromToolData(row.ToolData).IsZero())
-		var data statedb.ToolDataBlob
-		if json.Unmarshal(row.ToolData, &data) == nil && data.CodexSessionID != "" && !i.rejectDiscardedCodexEvidence(data.CodexSessionID) {
-			i.CodexSessionID = data.CodexSessionID
-			i.codexPersistedSessionID = data.CodexSessionID
-			if data.CodexDetectedAt != 0 {
-				i.CodexDetectedAt = time.Unix(data.CodexDetectedAt, 0)
+		launched = launched || priorCodexLaunch(rowLaunchedTool(row), ReadLastStartedAtFromToolData(row.ToolData))
+		var binding struct {
+			ID         string `json:"codex_session_id"`
+			DetectedAt int64  `json:"codex_detected_at"`
+		}
+		if len(row.ToolData) != 0 {
+			if err := json.Unmarshal(row.ToolData, &binding); err != nil {
+				return err
 			}
+		}
+		if binding.ID != "" {
+			i.CodexSessionID = binding.ID
+			i.codexPersistedSessionID = binding.ID
+			i.CodexDetectedAt = unixSecondsUTC(binding.DetectedAt)
+		} else if i.CodexSessionID != "" && i.CodexSessionID == i.codexPersistedSessionID {
+			// Another process explicitly cleared the old binding. Neither an
+			// existing rollout nor our old tmux environment can restore it.
+			launched = true
+			i.codexDiscardedSessionID = i.CodexSessionID
+			i.CodexSessionID = ""
+			i.codexPersistedSessionID = ""
+			i.CodexDetectedAt = time.Time{}
+			i.hookSessionID = ""
 		}
 		return nil
 	})

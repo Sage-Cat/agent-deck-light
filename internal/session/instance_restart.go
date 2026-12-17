@@ -1643,8 +1643,7 @@ func (i *Instance) CanRestart() bool {
 	return i.Status == StatusError || i.tmuxSession == nil || !i.tmuxSession.Exists()
 }
 
-// CanRestartFresh returns true when the session has a known tool session binding
-// that can be intentionally discarded to start with a new session ID.
+// CanRestartFresh reports whether the session offers an explicit new conversation.
 func (i *Instance) CanRestartFresh() bool {
 	if IsClaudeCompatible(i.Tool) {
 		return i.ClaudeSessionID != ""
@@ -1655,8 +1654,9 @@ func (i *Instance) CanRestartFresh() bool {
 	if i.Tool == "opencode" {
 		return i.OpenCodeSessionID != ""
 	}
-	if i.Tool == "codex" {
-		return i.CodexSessionID != "" || (i.LaunchedTool == "codex" && !i.codexCommandPassthrough(i.Command))
+	if IsCodexCompatible(i.Tool) {
+		return i.CodexSessionID != "" || (i.CodexRolloutIsResolvableLocally() &&
+			!i.codexCommandPassthrough(i.Command) && priorCodexLaunch(i.LaunchedTool, i.LastStartedAt))
 	}
 	// Hermes and Kimi fresh-restart discard the resume binding and start a new session.
 	if i.Tool == "hermes" || i.Tool == "kimi" {
