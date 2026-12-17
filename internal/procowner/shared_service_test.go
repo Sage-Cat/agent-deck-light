@@ -197,6 +197,48 @@ func TestReap_NeverSignalsTheOpenCodeSharedService(t *testing.T) {
 	assert.Contains(t, report.Reason, "shared")
 }
 
+func TestCodexSharedDaemonDoesNotBlockRestartOrGetSignalled(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		shared bool
+	}{
+		{"managed app server", []string{"/opt/bin/codex", "app-server", "--listen", "unix://", "--managed-daemon"}, true},
+		{"daemon updater", []string{"/opt/bin/codex", "app-server", "daemon", "pid-update-loop", "--pid", "102"}, true},
+		{"unmanaged app server", []string{"codex", "app-server", "--listen", "stdio://"}, false},
+		{"daemon subcommand", []string{"codex", "app-server", "daemon", "version"}, false},
+		{"similarly named binary", []string{"other-codex", "app-server", "--managed-daemon"}, false},
+		{"ordinary resume", []string{"codex", "resume", "--", "app-server --managed-daemon"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFakeProber()
+			leader := p.add(100, 1, "5000", 1000)
+			server := p.add(102, 1, "5200", 1000)
+			child := p.add(103, 102, "5300", 1000)
+			p.setArgs(102, tc.args...)
+			p.setArgs(103, "worker")
+			receipt := liveReceipt("inst", memberOf(leader, RoleLeader),
+				memberOf(server, RoleDescendant), memberOf(child, RoleDescendant))
+			p.remove(100)
+
+			check := Verify(p, receipt)
+			if tc.shared {
+				assert.Equal(t, VerdictClear, check.Verdict, check.Describe())
+				assert.Equal(t, map[int]MemberState{100: StateGone, 102: StateShared, 103: StateShared}, statesByPID(check))
+				sig := newRecordingSignaler()
+				reap := Reap(p, sig, receipt, fastReapOptions())
+				assert.Equal(t, VerdictClear, reap.Verdict, reap.Describe())
+				assert.Zero(t, reap.Signalled())
+				assert.Zero(t, sig.sentTo(102))
+				assert.Zero(t, sig.sentTo(103))
+			} else {
+				assert.Equal(t, VerdictOwned, check.Verdict, check.Describe())
+				assert.Equal(t, map[int]MemberState{100: StateGone, 102: StateOwned, 103: StateOwned}, statesByPID(check))
+			}
+		})
+	}
+}
+
 // The blocking review case: Commands() fails (timeout, or a scan already in
 // flight) on a host that DOES have a host-wide OpenCode service. No candidate
 // can be proven shared, so none may be treated as owned: nothing is signalled
