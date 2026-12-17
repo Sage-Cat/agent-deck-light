@@ -3,11 +3,12 @@ package procowner
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// Host-wide shared services.
+// Shared services.
 //
 // OpenCode 2.x runs one background service per host, `opencode serve
 // --service`, started by whichever `opencode` process runs first and attached
@@ -17,6 +18,8 @@ import (
 // sessions depend on them, and they are meant to outlive the TUI that started
 // them. A recorded member that is such a service, or runs under one, is
 // therefore reported as shared: never counted as owned, never signalled.
+// The Codex managed app server and its updater also outlive the first TUI
+// and serve other invocations that use the same CODEX_HOME.
 //
 // The command line is read only to EXCLUDE a member. It can turn "owned" into
 // "shared" and nothing else, so it never widens what may be signalled, and a
@@ -32,8 +35,8 @@ type ProcCommand struct {
 	Args []string
 	// ArgsUnknown means the row's argv could not be read (the task was in
 	// uninterruptible sleep, or the whole scan timed out). It is NOT the same
-	// as "argv is empty": an unknown argv can still be the host-wide OpenCode
-	// service, so a member whose ancestry walk crosses this row must be left
+	// as "argv is empty": an unknown argv can still be a shared service,
+	// so a member whose ancestry walk crosses this row must be left
 	// unsignalled rather than treated as owned.
 	ArgsUnknown bool
 }
@@ -68,14 +71,29 @@ func isOpenCodeSharedService(args []string) bool {
 	return false
 }
 
+func sharedServiceName(args []string) string {
+	if len(args) >= 3 && filepath.Base(args[0]) == "codex" && args[1] == "app-server" {
+		if args[2] == "daemon" {
+			if len(args) >= 4 && args[3] == "pid-update-loop" {
+				return "Codex managed app-server updater"
+			}
+		} else if slices.Contains(args[2:], "--managed-daemon") {
+			return "Codex managed app server"
+		}
+	}
+	if isOpenCodeSharedService(args) {
+		return "OpenCode service (opencode serve --service)"
+	}
+	return ""
+}
+
 // sharedServiceMembers returns, keyed by Member.Key, a detail line for every
-// non-leader member whose live process is a host-wide shared service or runs
+// non-leader member whose live process is a shared service or runs
 // under one. The walk goes up from the member and stops at the receipt's
 // leader: what runs above the session never exempts the session's own tree.
 //
 // A walk that crosses a row with an unknown argv returns the member in the
-// second map instead. An unknown argv could be `opencode serve --service`, and
-// the consequence of guessing wrong is signalling a host-wide service, so the
+// second map instead. Guessing wrong could signal a shared service, so the
 // caller must leave that member alone and report it as unknown.
 func sharedServiceMembers(p Prober, r *Receipt, members []Member) (shared, unknown map[string]string) {
 	reader, ok := p.(CommandReader)
@@ -95,8 +113,8 @@ func sharedServiceMembers(p Prober, r *Receipt, members []Member) (shared, unkno
 	if err != nil {
 		// A failed scan (timeout, or another scan already in flight) is NOT
 		// "there are no shared services": it is "argv unknown for every
-		// candidate". Returning no exemptions here made Reap treat a host-wide
-		// OpenCode service, and everything under it, as owned — exactly the
+		// candidate". Returning no exemptions here would make Reap treat any
+		// shared service, and everything under it, as owned — exactly the
 		// situation the scan deadline exists for.
 		unknown = make(map[string]string, len(candidates))
 		reason := fmt.Sprintf(
@@ -126,21 +144,18 @@ func sharedServiceMembers(p Prober, r *Receipt, members []Member) (shared, unkno
 					pid)
 				break
 			}
-			if isOpenCodeSharedService(row.Args) {
-				shared[m.Key()] = sharedServiceDetail(m.PID, pid)
+			if service := sharedServiceName(row.Args); service != "" {
+				detail := service
+				if pid != m.PID {
+					detail = fmt.Sprintf("runs under %s (pid %d)", service, pid)
+				}
+				shared[m.Key()] = detail + ", shared with other sessions; not owned, never signalled"
 				break
 			}
 			pid = row.PPID
 		}
 	}
 	return shared, unknown
-}
-
-func sharedServiceDetail(memberPID, servicePID int) string {
-	if memberPID == servicePID {
-		return "host-wide OpenCode service (opencode serve --service), shared with other sessions; not owned, never signalled"
-	}
-	return fmt.Sprintf("runs under the host-wide OpenCode service (pid %d), shared with other sessions; not owned, never signalled", servicePID)
 }
 
 // parsePSCommandTable reads `ps -ww -Ao pid=,ppid=,command=`. The command

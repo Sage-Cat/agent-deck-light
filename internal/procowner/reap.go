@@ -19,7 +19,7 @@ const (
 	OutcomeNotSignalled = "not_signalled"
 	// OutcomeStillAlive: the process was ours and survived SIGTERM and SIGKILL.
 	OutcomeStillAlive = "still_alive"
-	// OutcomeSharedService: the process is a host-wide shared service, or runs
+	// OutcomeSharedService: the process is a shared service, or runs
 	// under one, that other sessions depend on (see shared_service.go). It was
 	// left running and does not hold the receipt open.
 	OutcomeSharedService = "shared_service"
@@ -224,7 +224,7 @@ func Reap(p Prober, s Signaler, r *Receipt, opts ReapOptions) ReapReport {
 		}
 		if detail, ok := argsUnknown[m.Key()]; ok {
 			// The ancestry walk crossed a row whose argv could not be read.
-			// It could be the host-wide OpenCode service, so it is never
+			// It could be a shared service, so it is never
 			// treated as owned: leave it alone and keep the receipt open as
 			// Unknown rather than guess.
 			outcomes[m.Key()] = &ReapOutcome{Member: m, Outcome: OutcomeNotSignalled, Detail: detail}
@@ -371,7 +371,7 @@ func Reap(p Prober, s Signaler, r *Receipt, opts ReapOptions) ReapReport {
 		}
 	}
 	if sharedLeft > 0 {
-		report.Reason += fmt.Sprintf("; %d process(es) of a host-wide shared service were left running", sharedLeft)
+		report.Reason += fmt.Sprintf("; %d shared service process(es) were left running", sharedLeft)
 	}
 	return report
 }

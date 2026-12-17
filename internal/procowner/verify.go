@@ -85,7 +85,7 @@ const (
 	// StateUnknown: identity could not be determined, or matched a process now
 	// running as a different user. Reported and left alone.
 	StateUnknown MemberState = "unknown"
-	// StateShared: the identity matches, but the process is a host-wide shared
+	// StateShared: the identity matches, but the process is a shared
 	// service (or runs under one) that other sessions depend on (see
 	// shared_service.go). It is not owned by this session: it never blocks a
 	// spawn and is never signalled.
@@ -294,7 +294,7 @@ func Verify(p Prober, r *Receipt) Report {
 		}
 	}
 	if counts[StateShared] > 0 {
-		report.Reason += fmt.Sprintf("; %d process(es) belong to a host-wide shared service and are not owned by this session",
+		report.Reason += fmt.Sprintf("; %d shared service process(es) are not owned by this session",
 			counts[StateShared])
 	}
 	return report

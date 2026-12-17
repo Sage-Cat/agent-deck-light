@@ -17,7 +17,7 @@ import (
 // is claimed, reap what is provably ours, and — only as a deliberate act —
 // discard a claim that can no longer be verified. Everything here goes through
 // the receipt; nothing is claimed or signalled by matching names, paths or
-// command lines. The one command-line check (a host-wide shared service, see
+// command lines. The one command-line check (a shared service, see
 // procowner/shared_service.go) only ever leaves a process alone.
 
 func handleSessionOwnership(profile string, args []string) {
