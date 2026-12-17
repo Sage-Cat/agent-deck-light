@@ -196,9 +196,10 @@ while IFS= read -r line; do :; done
 			if got := instances[0].CodexSessionID; got != "" {
 				t.Fatalf("discarded binding survived fresh restart: %q", got)
 			}
-			inst.CodexSessionID = generateUUID()
-			if command := inst.buildCodexCommand(inst.Command); inst.CodexSessionID != "" || strings.Contains(command, " resume ") {
-				t.Fatalf("missing rollout left binding %q in command %q", inst.CodexSessionID, command)
+			missing := generateUUID()
+			inst.CodexSessionID = missing
+			if command := inst.buildCodexCommand(inst.Command); inst.CodexSessionID != missing || !strings.Contains(command, " resume "+missing) {
+				t.Fatal("missing rollout changed the exact resume target")
 			}
 		})
 	}

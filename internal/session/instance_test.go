@@ -1455,7 +1455,7 @@ func TestCodexHomeFromCommand_PreservesQuotedAssignmentSpaces(t *testing.T) {
 	}
 }
 
-func TestBuildCodexCommand_InlineCodexHomeDropsStaleID(t *testing.T) {
+func TestBuildCodexCommand_InlineCodexHomePreservesMissingID(t *testing.T) {
 	tmpDir := t.TempDir()
 	originalHome := os.Getenv("HOME")
 	os.Setenv("HOME", tmpDir)
@@ -1493,14 +1493,11 @@ func TestBuildCodexCommand_InlineCodexHomeDropsStaleID(t *testing.T) {
 	}
 
 	cmd := inst.buildCodexCommand("codex")
-	if strings.Contains(cmd, "resume "+id) {
-		t.Fatalf("resume should be dropped when rollout is absent from inline CODEX_HOME, got %q", cmd)
+	if !strings.Contains(cmd, "resume "+id) {
+		t.Fatalf("resume should keep the exact ID when the rollout is absent, got %q", cmd)
 	}
-	if inst.CodexSessionID != "" {
-		t.Fatalf("CodexSessionID should be cleared after stale-id drop, got %q", inst.CodexSessionID)
-	}
-	if got := ReadHookSessionAnchor(inst.ID); got != "" {
-		t.Fatalf(".sid anchor should be cleared after stale-id drop, got %q", got)
+	if inst.CodexSessionID != id || ReadHookSessionAnchor(inst.ID) != id {
+		t.Fatal("missing rollout changed the stored binding")
 	}
 }
 
@@ -1629,12 +1626,9 @@ func writeFakeCodexRollout(t *testing.T, codexHome, sessionID string) string {
 	return path
 }
 
-// TestBuildCodexCommand_DropsResumeWhenRolloutMissing verifies that a stale
-// CodexSessionID with no on-disk rollout (the death-loop signature from
-// Issue #756) gets dropped: the emitted command starts a fresh codex run
-// instead of `codex resume <stale-uuid>`, and the in-memory + .sid state
-// is cleared so the next save persists the cleanup.
-func TestBuildCodexCommand_DropsResumeWhenRolloutMissing(t *testing.T) {
+// TestBuildCodexCommand_KeepsBindingWhenRolloutMissing verifies that Codex
+// can report an unavailable conversation without changing its saved identity.
+func TestBuildCodexCommand_KeepsBindingWhenRolloutMissing(t *testing.T) {
 	tmpDir := t.TempDir()
 	originalHome := os.Getenv("HOME")
 	os.Setenv("HOME", tmpDir)
@@ -1664,20 +1658,11 @@ func TestBuildCodexCommand_DropsResumeWhenRolloutMissing(t *testing.T) {
 	}
 
 	cmd := inst.buildCodexCommand(inst.Command)
-	if strings.Contains(cmd, "resume "+staleID) {
-		t.Fatalf("expected resume to be dropped for stale sid, got %q", cmd)
+	if !strings.Contains(cmd, "resume "+staleID) {
+		t.Fatalf("expected the exact resume target, got %q", cmd)
 	}
-	if strings.Contains(cmd, " resume ") {
-		t.Fatalf("expected no resume token at all, got %q", cmd)
-	}
-	if inst.CodexSessionID != "" {
-		t.Fatalf("CodexSessionID should be cleared after stale-sid drop, got %q", inst.CodexSessionID)
-	}
-	if !inst.CodexDetectedAt.IsZero() {
-		t.Fatalf("CodexDetectedAt should be zeroed after stale-sid drop, got %v", inst.CodexDetectedAt)
-	}
-	if got := ReadHookSessionAnchor(inst.ID); got != "" {
-		t.Fatalf(".sid anchor should be cleared after stale-sid drop, got %q", got)
+	if inst.CodexSessionID != staleID || inst.CodexDetectedAt.IsZero() || ReadHookSessionAnchor(inst.ID) != staleID {
+		t.Fatal("missing rollout changed the stored binding")
 	}
 }
 

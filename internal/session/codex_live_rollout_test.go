@@ -80,7 +80,7 @@ func TestCodexPanePersistsPreviouslyDetectedBinding(t *testing.T) {
 	}
 }
 
-func TestCodexBindingClearSurvivesReload(t *testing.T) {
+func TestCodexBindingSurvivesReloadUntilFreshRestart(t *testing.T) {
 	for _, name := range []string{"missing_rollout", "restart_fresh"} {
 		t.Run(name, func(t *testing.T) {
 			inst, cleanup := startCodexPaneInstance(t, "clear-"+name, codexIdleFrame)
@@ -109,10 +109,16 @@ func TestCodexBindingClearSurvivesReload(t *testing.T) {
 				if err := os.Remove(rollout); err != nil {
 					t.Fatal(err)
 				}
-				if command := inst.buildCodexCommand(inst.Command); strings.Contains(command, " resume ") {
-					t.Fatalf("missing rollout produced resume command %q", command)
+				if command := inst.buildCodexCommand(inst.Command); !strings.Contains(command, " resume "+id) {
+					t.Fatal("missing rollout changed the resume target")
 				}
-			} else if err := inst.clearSessionBindingForFreshStart(); err != nil {
+				if got, _ := inst.tmuxSession.GetEnvironment("CODEX_SESSION_ID"); got != id {
+					t.Fatalf("tmux binding = %q, want %q", got, id)
+				}
+				checkStoredCodexBinding(t, storage, id)
+				return
+			}
+			if err := inst.clearSessionBindingForFreshStart(); err != nil {
 				t.Fatal(err)
 			}
 
@@ -147,8 +153,11 @@ func TestCodexStaleRestartPreservesNewerStoredBinding(t *testing.T) {
 	if err := latest[0].bindCodexSessionFromHook(newID, "SessionStart"); err != nil {
 		t.Fatal(err)
 	}
-	if command := stale.buildCodexCommand(stale.Command); strings.Contains(command, " resume ") {
-		t.Fatalf("missing old rollout produced resume command %q", command)
+	if err := stale.requirePriorCodexBinding(); err != nil {
+		t.Fatal(err)
+	}
+	if command := stale.buildCodexCommand(stale.Command); !strings.Contains(command, " resume "+newID) {
+		t.Fatalf("restart should use the newer stored binding %q", newID)
 	}
 	checkStoredCodexBinding(t, storage, newID)
 }
