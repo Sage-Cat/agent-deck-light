@@ -110,7 +110,7 @@ func (i *Instance) clearSessionBindingForFreshStart() error {
 
 	if IsCodexCompatible(i.Tool) {
 		i.mu.Lock()
-		err := i.clearCodexSessionBinding(true)
+		err := i.clearCodexSessionBinding()
 		i.CodexStartedAt = 0
 		i.lastCodexScanAt = time.Time{}
 		i.pendingCodexRestartWarning = ""
@@ -602,6 +602,9 @@ func (i *Instance) restart(env map[string]string) (err error) {
 	// before any tmux work, so a refusal changes nothing at all: no kill, no
 	// respawn, no signal, and the receipt left intact for inspection.
 	if err := i.guardOwnedProcessesBeforeSpawn("restart"); err != nil {
+		return err
+	}
+	if err := i.requirePriorCodexBinding(); err != nil {
 		return err
 	}
 	var validatedDeepSeekRestartCommand string
@@ -1653,7 +1656,7 @@ func (i *Instance) CanRestartFresh() bool {
 		return i.OpenCodeSessionID != ""
 	}
 	if i.Tool == "codex" {
-		return i.CodexSessionID != ""
+		return i.CodexSessionID != "" || (i.LaunchedTool == "codex" && !i.codexCommandPassthrough(i.Command))
 	}
 	// Hermes and Kimi fresh-restart discard the resume binding and start a new session.
 	if i.Tool == "hermes" || i.Tool == "kimi" {

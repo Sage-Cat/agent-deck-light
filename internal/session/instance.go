@@ -1737,6 +1737,9 @@ func (i *Instance) Start() (startErr error) {
 	if err := i.guardOwnedProcessesBeforeSpawn("start"); err != nil {
 		return err
 	}
+	if err := i.requirePriorCodexBinding(); err != nil {
+		return err
+	}
 	defer recordInstanceSpawn(i.ID)
 
 	// #1580 diagnosability: clear any stale spawn-failure sidecar and drop a
@@ -2204,6 +2207,9 @@ func (i *Instance) StartWithMessage(message string) (startErr error) {
 	// #1873: same fail-closed ownership gate as Start(), in the same position
 	// relative to the spawn stamp. A second spawn path is still a second tree.
 	if err := i.guardOwnedProcessesBeforeSpawn("start"); err != nil {
+		return err
+	}
+	if err := i.requirePriorCodexBinding(); err != nil {
 		return err
 	}
 	defer recordInstanceSpawn(i.ID)
@@ -3218,10 +3224,11 @@ func (i *Instance) updateStatus(pass *StatusUpdatePass, syncMetadata bool) error
 		i.noteObservedRuntimeLocked(detectedTool)
 	}
 
-	// Update session metadata tracking only for active/waiting sessions.
-	// This path can perform filesystem and tmux env reads while i.mu is held, so
-	// rate-limit it to reduce intermittent render/key handling stalls under load.
-	if syncMetadata && (i.Status == StatusRunning || i.Status == StatusWaiting) {
+	// An acknowledged Codex pane can finish booting while idle. It still
+	// needs to capture the conversation ID before the user closes the pane.
+	// Keep metadata reads rate-limited because they run under i.mu.
+	unboundCodex := i.Status == StatusIdle && i.CodexSessionID == "" && pass.IsCodexCompatible(i.Tool)
+	if syncMetadata && (i.Status == StatusRunning || i.Status == StatusWaiting || unboundCodex) {
 		interval := i.sessionMetaSyncIntervalLocked(pass.IsClaudeCompatible(i.Tool), i.Tool == "gemini",
 			i.Tool == "antigravity", pass.IsCodexCompatible(i.Tool))
 		if i.lastSessionMetaSync.IsZero() || time.Since(i.lastSessionMetaSync) >= interval {

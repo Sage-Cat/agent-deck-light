@@ -344,8 +344,7 @@ func (i *Instance) filterCodexProcessProbeCandidate(candidateID string) string {
 // non-user child thread, which `codex resume` would load but never accept
 // operator input on. buildCodexCommand resumes a verified Guardian user ancestor
 // or forks the child into a user thread when that parent is unavailable.
-// Bindings without a flushed rollout return false (the #756 existence gate
-// already handled them).
+// Bindings without a flushed rollout return false, leaving resume to Codex.
 func codexSessionNeedsFork(sessionID, codexHome string) bool {
 	path := codexRolloutPathInHome(sessionID, codexHome)
 	if path == "" {

@@ -20,12 +20,12 @@ import (
 	"al.essio.dev/pkg/shellescape"
 
 	"github.com/asheshgoplani/agent-deck/internal/procfd"
+	"github.com/asheshgoplani/agent-deck/internal/statedb"
 	"github.com/asheshgoplani/agent-deck/internal/tmux"
 )
 
 // codexRolloutExistsInHome reports whether Codex has flushed a rollout JSONL
-// for the given session ID under codexHome/sessions. Used by buildCodexCommand
-// to gate `codex resume <sid>` on a real on-disk rollout file (Issue #756).
+// for the given session ID under codexHome/sessions.
 //
 // Codex layout: codexHome/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl
 func codexRolloutExistsInHome(sessionID, codexHome string) bool {
@@ -1010,6 +1010,81 @@ func (i *Instance) hasManagedLocalCodexPane() bool {
 	// keep the legacy project-scoped fallback.
 	return i.CodexRolloutIsResolvableLocally() && i.tmuxSession != nil &&
 		(i.restartDB.Load() != nil || i.spawnGen.Load() != 0)
+}
+
+// waitForCodexBinding lets a short-lived CLI capture the pane's identity
+// before it exits or attaches. It never guesses from other rollouts on disk.
+func (i *Instance) waitForCodexBinding(maxWait time.Duration) {
+	deadline := time.Now().Add(maxWait)
+	for {
+		i.mu.Lock()
+		bound := i.bindLiveCodexThreadLocked()
+		i.mu.Unlock()
+		remaining := time.Until(deadline)
+		if bound || remaining <= 0 {
+			return
+		}
+		time.Sleep(min(100*time.Millisecond, remaining))
+	}
+}
+
+// bindLiveCodexThreadLocked uses only this session's tmux environment and
+// live pane. The caller holds i.mu.
+func (i *Instance) bindLiveCodexThreadLocked() bool {
+	if i.CodexSessionID != "" || i.syncCodexSessionFromTmux() != "" {
+		return true
+	}
+	id := i.LiveCodexUserThreadID()
+	if id == "" || i.rejectDiscardedCodexEvidence(id) {
+		return false
+	}
+	i.bindDetectedCodexSession(id)
+	if i.tmuxSession != nil && i.tmuxSession.Exists() {
+		_ = i.tmuxSession.SetEnvironment("CODEX_SESSION_ID", id)
+	}
+	return true
+}
+
+// requirePriorCodexBinding runs under the spawn lock. A previously launched
+// Codex pane needs positive identity evidence before it can be replaced.
+func (i *Instance) requirePriorCodexBinding() error {
+	if !i.CodexRolloutIsResolvableLocally() || !IsCodexCompatible(i.Tool) || i.codexCommandPassthrough(i.Command) ||
+		i.IsForkAwaitingStart || i.crossHarnessLaunch != nil {
+		return nil
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.codexFreshRestart || (i.CodexSessionID != "" && codexRolloutExistsInHome(i.CodexSessionID, i.getCodexHomeDir())) {
+		return nil
+	}
+
+	launched := IsCodexCompatible(i.LaunchedTool) || (i.LaunchedTool == "" && !i.LastStartedAt.IsZero())
+	// Another Agent Deck process may have launched the pane or persisted its
+	// exact ID since this instance was loaded.
+	err := i.withOwningStateDB(func(db *statedb.StateDB) error {
+		row, err := db.LoadInstanceByID(i.ID)
+		if err != nil || row == nil {
+			return err
+		}
+		tool := rowLaunchedTool(row)
+		launched = launched || IsCodexCompatible(tool) || (tool == "" && !ReadLastStartedAtFromToolData(row.ToolData).IsZero())
+		var data statedb.ToolDataBlob
+		if json.Unmarshal(row.ToolData, &data) == nil && data.CodexSessionID != "" && !i.rejectDiscardedCodexEvidence(data.CodexSessionID) {
+			i.CodexSessionID = data.CodexSessionID
+			i.codexPersistedSessionID = data.CodexSessionID
+			if data.CodexDetectedAt != 0 {
+				i.CodexDetectedAt = time.Unix(data.CodexDetectedAt, 0)
+			}
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errNoStateDB) {
+		return fmt.Errorf("checking the previous Codex conversation ID: %w", err)
+	}
+	if !launched || i.bindLiveCodexThreadLocked() {
+		return nil
+	}
+	return errors.New("cannot resume Codex: the previous conversation ID was not recorded")
 }
 
 // syncCodexSessionFromTmux reads the binding from the instance's own pane.

@@ -391,7 +391,7 @@ func (i *Instance) WaitForClaudeSessionWithExclude(maxWait time.Duration, exclud
 //
 // For Claude: polls tmux env for CLAUDE_SESSION_ID (set by bash uuidgen before exec).
 // For Gemini: reads session ID from filesystem.
-// For OpenCode/Codex: no-op (async goroutine detection, too slow for sync CLI).
+// For Codex: waits for the pane to open its rollout or thread writer lock.
 func (i *Instance) PostStartSync(maxWait time.Duration) {
 	switch {
 	case IsClaudeCompatible(i.Tool):
@@ -399,6 +399,8 @@ func (i *Instance) PostStartSync(maxWait time.Duration) {
 		i.autoConfirmClaudeResumePicker()
 	case i.Tool == "gemini":
 		i.UpdateGeminiSession(nil)
+	case IsCodexCompatible(i.Tool) && i.CodexRolloutIsResolvableLocally():
+		i.waitForCodexBinding(maxWait)
 	case i.Tool == "antigravity":
 		i.postStartSyncAntigravity(maxWait)
 	case i.Tool == "devin":
@@ -421,7 +423,7 @@ func (i *Instance) PostStartSync(maxWait time.Duration) {
 			}
 		}
 	}
-	// OpenCode/Codex: async detection already started by Start(), skip here
+	// OpenCode: async detection already started by Start(), skip here.
 }
 
 // autoConfirmClaudeResumePicker handles the "Resume from summary" picker that

@@ -1197,6 +1197,11 @@ func (i *Instance) ResolvedCodexHome() string {
 	return i.getCodexHomeDir()
 }
 
+func (i *Instance) codexCommandPassthrough(command string) bool {
+	command = strings.TrimSpace(command)
+	return i.Tool == "codex" && command != "codex" && command != ""
+}
+
 // Codex stores sessions in ~/.codex/sessions/YYYY/MM/DD/*.jsonl
 // Resume: codex resume <session-id> or codex resume --last
 // Also sources .env files from [shell].env_files
@@ -1223,9 +1228,8 @@ func (i *Instance) buildCodexCommand(baseCommand string) string {
 	// (not the bare "codex" name), return as-is without flag injection.
 	// Codex-compatible tools (e.g., "my-codex" with CompatibleWith="codex") always
 	// get the full treatment regardless of their command name.
-	trimmed := strings.TrimSpace(baseCommand)
-	if i.Tool == "codex" && trimmed != "codex" && trimmed != "" {
-		return envPrefix + trimmed
+	if i.codexCommandPassthrough(baseCommand) {
+		return envPrefix + strings.TrimSpace(baseCommand)
 	}
 	if codexHome := i.codexHomeToExport(); codexHome != "" {
 		if err := os.MkdirAll(codexHome, 0o755); err != nil {
@@ -1240,9 +1244,8 @@ func (i *Instance) buildCodexCommand(baseCommand string) string {
 	modelFlag := i.resolveCodexModelFlag()
 	reasoningFlag := i.resolveCodexReasoningEffortFlag()
 	command := i.resolveCodexCommand(baseCommand)
-	// Must be the home this launch exports (above), not the process-wide one:
-	// the gates below decide whether a rollout exists, and looking in the wrong
-	// home destroys a live binding (#1929).
+	// Use the launch home for identity and thread ancestry, including command
+	// overrides that select a different home from the Agent Deck process.
 	codexHome := i.codexHomeForCommand(command)
 	// Identity injection: `-c developer_instructions=...` appends the session
 	// block to codex's developer message (identity_injection.go), merged with
@@ -1254,25 +1257,8 @@ func (i *Instance) buildCodexCommand(baseCommand string) string {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
-	// Issue #756: Gate `codex resume <sid>` on rollout-file existence.
-	// If Codex died before flushing its rollout JSONL (tmux crash, kill -9
-	// in the SessionStart→first-flush window), the captured session_id is
-	// permanently unresumable. Without this check the bridge appends
-	// `resume <stale-uuid>` on every restart and Codex exits immediately,
-	// flipping the session back to error in an infinite loop. Drop the
-	// stale ID, clear the .sid sidecar so the next hook tick rebinds
-	// cleanly, and spawn fresh.
-	if i.CodexSessionID != "" && !codexRolloutExistsInHome(i.CodexSessionID, codexHome) {
-		sessionLog.Warn("codex_resume_stale_sid_dropped",
-			slog.String("instance_id", i.ID),
-			slog.String("title", i.Title),
-			slog.String("sid", i.CodexSessionID),
-			slog.String("codex_home", codexHome))
-		if err := i.clearCodexSessionBinding(false); err != nil {
-			sessionLog.Warn("codex_stale_binding_clear_failed", slog.String("error", err.Error()))
-			return envPrefix + command + yoloFlag + modelFlag + reasoningFlag + identityFlag
-		}
-	}
+	// Keep the exact binding even if its rollout is not visible to Agent Deck.
+	// Codex resolves it in the launch home and reports an unavailable ID.
 
 	// Safety net (incident 2026-07-15): codex loads non-user child threads
 	// via `resume` but refuses user-initiated turns on them — the TUI exits
@@ -1403,8 +1389,7 @@ func (i *Instance) buildCodexCommandWithPrompt(baseCommand, prompt string) (stri
 	}
 	// Custom-command passthrough: buildCodexCommand returned the user's command
 	// as-is, so we cannot assume it takes a positional prompt.
-	trimmed := strings.TrimSpace(baseCommand)
-	if i.Tool == "codex" && trimmed != "codex" && trimmed != "" {
+	if i.codexCommandPassthrough(baseCommand) {
 		return command, false
 	}
 	// Resume path appends `resume <sid>`; leave it to the typing path.

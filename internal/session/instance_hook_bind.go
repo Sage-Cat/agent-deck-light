@@ -472,22 +472,9 @@ func (i *Instance) rejectDiscardedCodexEvidence(sessionID string) bool {
 	return i.codexFreshRestart || (sessionID != "" && sessionID == i.codexDiscardedSessionID)
 }
 
-// clearCodexSessionBinding removes the ID from sources that can restore it.
-// An explicit fresh start clears the binding regardless of its stored value.
-func (i *Instance) clearCodexSessionBinding(fresh bool) error {
-	expected := i.CodexSessionID
-	var err error
-	if fresh {
-		err = i.persistCodexSessionBinding("", time.Time{})
-	} else {
-		err = i.withOwningStateDB(func(db *statedb.StateDB) error {
-			return db.ClearCodexSessionBindingIfMatches(i.ID, expected)
-		})
-		if errors.Is(err, errNoStateDB) {
-			err = nil
-		}
-	}
-	if err != nil {
+// clearCodexSessionBinding removes the binding for an explicit fresh restart.
+func (i *Instance) clearCodexSessionBinding() error {
+	if err := i.persistCodexSessionBinding("", time.Time{}); err != nil {
 		return err
 	}
 	i.CodexSessionID = ""
@@ -496,9 +483,7 @@ func (i *Instance) clearCodexSessionBinding(fresh bool) error {
 	i.hookSessionID = ""
 	ClearHookSessionAnchor(i.ID)
 	if i.tmuxSession != nil && i.tmuxSession.Exists() {
-		if current, _ := i.tmuxSession.GetEnvironment("CODEX_SESSION_ID"); fresh || current == expected {
-			_ = i.tmuxSession.UnsetEnvironment("CODEX_SESSION_ID")
-		}
+		_ = i.tmuxSession.UnsetEnvironment("CODEX_SESSION_ID")
 	}
 	return nil
 }
