@@ -1,3 +1,15 @@
+> [!NOTE]
+> **agent-deck-light** is a small fork of [asheshgoplani/agent-deck](https://github.com/asheshgoplani/agent-deck) based on v1.16.45. Everything below this note is the original README. The fork adds:
+>
+> - An optional compact flow for new sessions (`ui.new_session_agent_picker`): it asks for the session name first, then offers the agents with Codex first and lets you pick a named account.
+> - An unfiltered, expanded list of active sessions (`display.show_all_sessions`) that keeps new sessions visible and respects the group scope.
+> - A home folder for each group, `~/agent-deck/groups/<group path>`, used when the group has no `default_path`.
+> - Sessions lost to a reboot are shown as stopped, not as errors.
+> - A Codex session keeps its own conversation on restart and reopen, and the shared Codex daemon is recognized.
+> - Clearer tmux attachment errors and compact account badges.
+>
+> The earlier, much larger fork [agent-deck-complex](https://github.com/Sage-Cat/agent-deck-complex) is no longer maintained.
+
 <div align="center">
 
 <img src="site/logo.svg" alt="Agent Deck logo" width="96">
